@@ -87,6 +87,16 @@ max_batch_timeout = 1
 max_retries = 3
 dead_letter_queue = "carrier-webhook-dlq"
 
+[[queues.consumers]]
+queue = "cart-recovery-queue-prod"
+max_batch_size = 10
+max_batch_timeout = 1
+max_retries = 3
+dead_letter_queue = "ecommerce-events-dlq"
+
+[observability]
+enabled = true
+
 [triggers]
 crons = ["*/5 * * * *", "0 * * * *", "0 0 * * *"] # Every 5 minutes (inventory), Hourly (abandoned), Daily (data tiering)
 

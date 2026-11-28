@@ -4,12 +4,14 @@ import { createDb } from '@ecommerce/database';
 import { localSchema } from '@ecommerce/core-services';
 import { Bindings } from '../types';
 import { requireRole } from '../middleware/auth';
+import { createAuditMiddleware } from '../middleware/audit';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { fulfillSchema, canTransitionOrder } from '@ecommerce/contract';
 import { PaymentService, OrderService, FulfillmentService, RmaService } from '@ecommerce/core-services';
 
-const orders = new Hono<{ Bindings: Bindings }>();
+const orders = new Hono<{ Bindings: Bindings; Variables: any }>();
+orders.use('*', createAuditMiddleware('order'));
 
 // Phase 5 (ADM-22): orders CSV export honoring the same filters as the list.
 orders.get('/orders/export.csv', requireRole(['superadmin', 'manager']), async (c) => {
@@ -426,7 +428,54 @@ orders.post('/orders/:id/cancel', requireRole(['superadmin', 'manager', 'support
       .set({ sync_status: 'cancelled' })
       .where(eq(localSchema.landingPageLeads.order_id, orderId));
 
+    c.set('auditLogData', {
+      entity_type: 'order',
+      entity_id: orderId,
+      action: 'cancelled',
+      diff_json: { previous_status: current.status, new_status: 'cancelled' },
+      method: c.req.method,
+      path: c.req.path,
+    });
+
     return c.json({ success: true, message: `Order ${orderId} cancelled and inventory restocked` });
+  } catch (err: any) {
+    return c.json({ success: false, error: err.message }, 500);
+  }
+});
+
+// GET: /api/returns (Admin RMA queue listing)
+orders.get('/returns', requireRole(['superadmin', 'manager', 'support']), async (c) => {
+  try {
+    const db = createDb(c.env.DB);
+    const status = c.req.query('status');
+    const limit = Math.min(Math.max(parseInt(c.req.query('limit') || '50', 10) || 50, 1), 200);
+    const offset = Math.max(parseInt(c.req.query('offset') || '0', 10) || 0, 0);
+
+    const rows = await db
+      .select({
+        id: localSchema.returns.id,
+        order_id: localSchema.returns.order_id,
+        customer_id: localSchema.returns.customer_id,
+        status: localSchema.returns.status,
+        reason: localSchema.returns.reason,
+        refund_amount: localSchema.returns.refund_amount,
+        tracking_number: localSchema.returns.tracking_number,
+        created_at: localSchema.returns.created_at,
+        updated_at: localSchema.returns.updated_at,
+        order_total: localSchema.orders.total_amount,
+        order_status: localSchema.orders.status,
+        customer_email: localSchema.customers.email,
+      })
+      .from(localSchema.returns)
+      .leftJoin(localSchema.orders, eq(localSchema.returns.order_id, localSchema.orders.id))
+      .leftJoin(localSchema.customers, eq(localSchema.returns.customer_id, localSchema.customers.id))
+      .where(status && status !== 'all' ? eq(localSchema.returns.status, status) : undefined)
+      .orderBy(sql`${localSchema.returns.created_at} DESC`)
+      .limit(limit)
+      .offset(offset)
+      .all();
+
+    return c.json({ success: true, data: rows });
   } catch (err: any) {
     return c.json({ success: false, error: err.message }, 500);
   }
@@ -443,6 +492,14 @@ orders.post(
     try {
       const db = createDb(c.env.DB);
       const result = await RmaService.processRMA(db, c.env, returnId, action, c.env.STRIPE_SECRET_KEY);
+      c.set('auditLogData', {
+        entity_type: 'return',
+        entity_id: returnId,
+        action: `return_${action}`,
+        diff_json: { action, result_status: result?.status ?? null },
+        method: c.req.method,
+        path: c.req.path,
+      });
       return c.json(result);
     } catch (err: any) {
       const isBadRequest =

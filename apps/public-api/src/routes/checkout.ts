@@ -56,14 +56,18 @@ checkout.post('/validate-prices', zValidator('json', ValidatePricesSchema), asyn
     // Collect all variation_ids and product_ids to query in one batch
     const allIds = [...new Set(items.flatMap(i => [i.id, i.product_id]))]
 
-    // Batch fetch prices from price_list_items
+    // Batch fetch base-list prices from price_list_items (ignores VIP/wholesale/inactive lists)
     const priceRows = await db
       .select({
         product_id: schema.priceListItems.product_id,
         price: schema.priceListItems.price,
       })
       .from(schema.priceListItems)
-      .where(inArray(schema.priceListItems.product_id, allIds))
+      .innerJoin(schema.priceLists, eq(schema.priceListItems.price_list_id, schema.priceLists.id))
+      .where(and(
+        inArray(schema.priceListItems.product_id, allIds),
+        eq(schema.priceLists.type, 'base')
+      ))
       .all()
 
     const priceMap = new Map(priceRows.map(r => [r.product_id, r.price]))
@@ -271,7 +275,8 @@ checkout.post('/', zValidator('json', CheckoutSchema), limitCheckout, async (c) 
           quantity: i.quantity,
           price: i.price
         })),
-        excludeProductIds.length > 0 ? excludeProductIds : undefined
+        excludeProductIds.length > 0 ? excludeProductIds : undefined,
+        effectiveEmail
       );
       discountAmount = pricingRes.discountAmount;
       appliedCouponId = pricingRes.appliedCouponId;

@@ -298,3 +298,132 @@ describe('PromotionRulesEngine.resolveCatalogPrice', () => {
     expect(await PromotionRulesEngine.resolveCatalogPrice(none, 'prod-1', null, 1000000)).toBeNull();
   });
 });
+
+describe('PromotionRulesEngine Wave 1.1 Hardening (Per-User Limits, Flash Isolation, Release)', () => {
+  it('RULE-19: excludes flash-sale items from min_order_amount and remaining subtotal', async () => {
+    const db = makeRulesDb({
+      rules: [{
+        id: 'r-min',
+        name: 'Min 800k regular items',
+        action_type: 'fixed_amount',
+        action_value: 100000,
+        conditions_json: JSON.stringify({ min_order_amount: 800000 }),
+        status: 'active'
+      }]
+    });
+    const res = await PromotionRulesEngine.evaluateCart({
+      db,
+      subTotal: 1000000,
+      baseShippingFee: 0,
+      cartItems: [
+        { product_id: 'flash-1', quantity: 1, price: 600000 },
+        { product_id: 'reg-1', quantity: 1, price: 400000 }
+      ],
+      excludeProductIds: ['flash-1']
+    });
+    expect(res.totalDiscount).toBe(0);
+    expect(res.appliedRules).toHaveLength(0);
+  });
+
+  it('RULE-20: usage_limit_per_user excludes rule once customer email or id hits limit', async () => {
+    let getIdx = 0;
+    const db: any = {
+      select: vi.fn(() => ({
+        from: () => ({
+          where: () => ({
+            all: async () => [],
+            orderBy: () => ({
+              all: async () => [{
+                id: 'r-user-1',
+                name: 'Once per buyer',
+                rule_type: 'cart_rule',
+                action_type: 'fixed_amount',
+                action_value: 50000,
+                usage_limit_per_user: 1,
+                status: 'active'
+              }]
+            }),
+            get: async () => {
+              getIdx++;
+              // 1: resolveCustomerTier lifetime, 2: resolveCustomerTier count, 3: countUserRuleUsages
+              if (getIdx === 1) return { lifetime: 0 };
+              if (getIdx === 2) return { count: 1 };
+              return { count: 1 };
+            }
+          })
+        })
+      }))
+    };
+
+    const res = await PromotionRulesEngine.evaluateCart({
+      db,
+      subTotal: 500000,
+      baseShippingFee: 0,
+      customerId: 'cust-1',
+      customerEmail: 'buyer@tanhdev.com',
+      cartItems: [{ product_id: 'prod-1', quantity: 1, price: 500000 }]
+    });
+    expect(res.totalDiscount).toBe(0);
+    expect(res.appliedRules).toHaveLength(0);
+  });
+
+  it('RULE-21: lockUsage throws before order creation when per-user usage limit is reached', async () => {
+    let getIdx = 0;
+    const db: any = {
+      select: vi.fn(() => ({
+        from: () => ({
+          where: () => ({
+            get: async () => {
+              getIdx++;
+              if (getIdx === 1) return { usage_limit_per_user: 1 };
+              return { count: 1 };
+            }
+          })
+        })
+      })),
+      update: vi.fn(),
+      insert: vi.fn()
+    };
+
+    await expect(PromotionRulesEngine.lockUsage(
+      db,
+      [{ ruleId: 'r-user-1', name: 'Once per buyer', actionType: 'fixed_amount', amount: 50000, description: '' }],
+      'order-1',
+      undefined,
+      'guest@tanhdev.com'
+    )).rejects.toThrow(/per-user usage limit reached/);
+    expect(db.update).not.toHaveBeenCalled();
+    expect(db.insert).not.toHaveBeenCalled();
+  });
+
+  it('RULE-22: releaseUsageForOrder decrements times_used and deletes promotionUsages rows', async () => {
+    const updateRun = vi.fn().mockResolvedValue({ meta: { changes: 1 } });
+    const deleteRun = vi.fn().mockResolvedValue({ meta: { changes: 2 } });
+    const db: any = {
+      select: vi.fn(() => ({
+        from: () => ({
+          where: () => ({
+            all: async () => [
+              { id: 'u1', promotion_id: 'r1', kind: 'rule', order_id: 'ord-rel-1' },
+              { id: 'u2', promotion_id: 'r2', kind: 'rule', order_id: 'ord-rel-1' }
+            ]
+          })
+        })
+      })),
+      update: vi.fn(() => ({
+        set: () => ({
+          where: () => ({ run: updateRun })
+        })
+      })),
+      delete: vi.fn(() => ({
+        where: () => ({ run: deleteRun })
+      }))
+    };
+
+    await PromotionRulesEngine.releaseUsageForOrder(db, 'ord-rel-1');
+    expect(db.update).toHaveBeenCalledTimes(2);
+    expect(updateRun).toHaveBeenCalledTimes(2);
+    expect(db.delete).toHaveBeenCalledTimes(1);
+    expect(deleteRun).toHaveBeenCalledTimes(1);
+  });
+});

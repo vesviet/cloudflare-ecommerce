@@ -15,6 +15,7 @@ import { ProtectedRoute } from './components/ProtectedRoute';
 
 const OverviewTab = lazy(() => import('./tabs/OverviewTab').then(module => ({ default: module.OverviewTab })));
 const OrdersTab = lazy(() => import('./tabs/OrdersTab').then(module => ({ default: module.OrdersTab })));
+const ReturnsTab = lazy(() => import('./tabs/ReturnsTab').then(module => ({ default: module.ReturnsTab })));
 const ProductsTab = lazy(() => import('./tabs/ProductsTab').then(module => ({ default: module.ProductsTab })));
 const CategoriesTab = lazy(() => import('./tabs/CategoriesTab').then(module => ({ default: module.CategoriesTab })));
 const CustomersTab = lazy(() => import('./tabs/CustomersTab').then(module => ({ default: module.CustomersTab })));
@@ -159,6 +160,7 @@ function App() {
                 <Route path="/" element={<Navigate to="/overview" replace />} />
                 <Route path="/overview" element={<ProtectedRoute userRole={user?.role} path="/overview"><PageTransition><OverviewTab API_BASE_URL={API_BASE_URL} addToast={addToast} /></PageTransition></ProtectedRoute>} />
                 <Route path="/orders" element={<ProtectedRoute userRole={user?.role} path="/orders"><PageTransition><OrdersTab API_BASE_URL={API_BASE_URL} addToast={addToast} /></PageTransition></ProtectedRoute>} />
+                <Route path="/returns" element={<ProtectedRoute userRole={user?.role} path="/returns"><PageTransition><ReturnsTab API_BASE_URL={API_BASE_URL} addToast={addToast} userRole={user?.role} /></PageTransition></ProtectedRoute>} />
                 <Route path="/products" element={<ProtectedRoute userRole={user?.role} path="/products"><PageTransition><ProductsTab API_BASE_URL={API_BASE_URL} addToast={addToast} /></PageTransition></ProtectedRoute>} />
                 <Route path="/categories" element={<ProtectedRoute userRole={user?.role} path="/categories"><PageTransition><CategoriesTab API_BASE_URL={API_BASE_URL} addToast={addToast} /></PageTransition></ProtectedRoute>} />
                 <Route path="/customers" element={<ProtectedRoute userRole={user?.role} path="/customers"><PageTransition><CustomersTab API_BASE_URL={API_BASE_URL} addToast={addToast} /></PageTransition></ProtectedRoute>} />

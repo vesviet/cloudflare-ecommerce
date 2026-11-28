@@ -2,6 +2,10 @@ name = "admin-api-worker"
 account_id = "c55319ae6f6801987a7ab8e1ac412856"
 main = "src/index.ts"
 compatibility_date = "2024-06-05"
+compatibility_flags = ["nodejs_compat"]
+
+[observability]
+enabled = true
 
 [placement]
 mode = "smart"

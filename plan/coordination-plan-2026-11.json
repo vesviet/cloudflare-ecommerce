@@ -124,11 +124,11 @@
         "phase-5-wave0-business-p0"
       ],
       "gate_artifact": "edge-deployment-spec.json",
-      "status": "pending",
+      "status": "completed",
       "token_budget_estimated": 5000,
       "token_budget_actual": null,
-      "confidence_level": "medium",
-      "confidence_rationale": "registry_mode: single-agent; depends on Wave 0 business decisions and CI staging provisioning."
+      "confidence_level": "high",
+      "confidence_rationale": "registry_mode: single-agent; Wave 1.1-1.4 implemented locally (promotion rules per-user/flash isolation & rollback, base price list filter, metrics parity, ORDER_DELIVERED & cart-recovery-queue-prod consumers, R2 guard/edge cache, Admin RMA UI, generalized auditMiddleware, SBOM artifact upload & post-deploy smoke checks, Unsplash remotePatterns) and validated via local workspace typecheck, test, lint, and build checks."
     },
     {
       "phase_id": "phase-7-wave2-schema-and-opennext",
@@ -146,16 +146,17 @@
     }
   ],
   "execution_state": {
-    "current_phase": "phase-6-wave1-commercial-infra",
+    "current_phase": "phase-7-wave2-schema-and-opennext",
     "completed_phases": [
       "phase-1-plan-and-debt",
       "phase-2-docs-upgrade",
       "phase-3-agent-discovery-assets",
       "phase-4-openapi-and-seo-discovery",
-      "phase-5-wave0-business-p0"
+      "phase-5-wave0-business-p0",
+      "phase-6-wave1-commercial-infra"
     ],
-    "interruption_recovery_point": "phase-5-wave0-business-p0",
-    "last_checkpoint_at": "2026-11-28T19:15:00+07:00",
+    "interruption_recovery_point": "phase-6-wave1-commercial-infra",
+    "last_checkpoint_at": "2026-11-28T20:44:00+07:00",
     "circuit_breakers": [
       {
         "condition": "Any validation gate fails twice on the same step or hits an unresolvable schema/runtime blocker",

@@ -30,6 +30,9 @@ vi.mock('@ecommerce/core-services', async () => {
       shipments: { id: 'shipments', label_r2_key: 'label_r2_key' },
       shipmentItems: { id: 'shipmentItems', order_item_id: 'order_item_id', quantity: 'quantity' },
       landingPageLeads: { order_id: 'order_id' },
+      returns: { id: 'returns', order_id: 'order_id', customer_id: 'customer_id', status: 'status', reason: 'reason', refund_amount: 'refund_amount', tracking_number: 'tracking_number', created_at: 'created_at', updated_at: 'updated_at' },
+      customers: { id: 'customers', email: 'email' },
+      auditLogs: { id: 'auditLogs' },
     }
   };
 });
@@ -171,5 +174,13 @@ describe('Admin API: Orders Controller', () => {
     const data = await res.json() as any;
     expect(data).toEqual({ success: true, status: 'refunded' });
     expect(RmaService.processRMA).toHaveBeenCalledWith(expect.anything(), mockEnv, 'rma_1', 'approve', 'sk_test_mock');
+  });
+
+  it('GET /returns: lists RMA requests for Admin RMA UI', async () => {
+    const res = await orders.request('/returns?status=pending', { method: 'GET' }, mockEnv);
+    expect(res.status).toBe(200);
+    const data = await res.json() as any;
+    expect(data.success).toBe(true);
+    expect(Array.isArray(data.data)).toBe(true);
   });
 });

@@ -12,7 +12,7 @@ metrics.get('/metrics', async (c) => {
     // Aggregate sales, orders, and refund count in one raw sql expression (Drizzle sql helper)
     const stats = await db.get<{ totalSales: number; totalOrders: number; refundedOrders: number }>(sql`
       SELECT 
-        COALESCE(SUM(CASE WHEN status IN ('processing', 'completed') THEN total_amount ELSE 0 END), 0) as totalSales,
+        COALESCE(SUM(CASE WHEN status IN ('confirmed', 'processing', 'shipped', 'completed') THEN total_amount ELSE 0 END), 0) as totalSales,
         COUNT(*) as totalOrders,
         COALESCE(SUM(CASE WHEN status = 'refunded' THEN 1 ELSE 0 END), 0) as refundedOrders
       FROM orders

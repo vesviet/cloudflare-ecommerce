@@ -17,7 +17,8 @@ import {
   Zap,
   MonitorPlay,
   Star,
-  ScrollText
+  ScrollText,
+  RotateCcw
 } from 'lucide-react';
 import { cn } from './ui/GlassCard';
 
@@ -29,6 +30,7 @@ interface SidebarProps {
 const NAV_ITEMS = [
   { id: 'overview', path: '/overview', label: 'Overview', roles: ['superadmin', 'manager'], icon: LayoutDashboard },
   { id: 'orders', path: '/orders', label: 'Orders', roles: ['superadmin', 'manager', 'support'], icon: ShoppingCart },
+  { id: 'returns', path: '/returns', label: 'Returns (RMA)', roles: ['superadmin', 'manager', 'support'], icon: RotateCcw },
   { id: 'products', path: '/products', label: 'Products', roles: ['superadmin', 'manager'], icon: Package },
   { id: 'categories', path: '/categories', label: 'Categories', roles: ['superadmin', 'manager', 'editor'], icon: Tags },
   { id: 'customers', path: '/customers', label: 'Customers', roles: ['superadmin', 'manager', 'support'], icon: Users },

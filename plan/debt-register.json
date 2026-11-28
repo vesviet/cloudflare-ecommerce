@@ -228,10 +228,12 @@
       "severity": "P1",
       "title": "admin-api auditMiddleware hardcodes promotion domain and silently skips other routes",
       "description": "apps/admin-api/src/middleware/audit.ts hardcodes entity_type: 'promotion' and reads c.get('auditLogData').coupon_id. Other routes such as reviews.ts and promotions.ts mount the middleware without populating auditLogData, resulting in zero audit log entries for review moderation, promotion rules, flash sales, orders, and product edits.",
-      "status": "New",
+      "status": "Resolved",
       "identified_at": "2026-11-28T18:25:00+07:00",
+      "resolved_at": "2026-11-28T20:44:00+07:00",
       "owner": "Security Engineer",
-      "repayment_plan": "Generalize auditMiddleware to accept entityType and capture admin_id, HTTP method, path, entity_id, IP, and payload diff across all admin-api mutation routes."
+      "repayment_plan": "Generalize auditMiddleware to accept entityType and capture admin_id, HTTP method, path, entity_id, IP, and payload diff across all admin-api mutation routes.",
+      "resolution_evidence": "Added createAuditMiddleware(defaultEntityType) in apps/admin-api/src/middleware/audit.ts preserving promotion compatibility while capturing entity_type, entity_id, method, and path for order/return/review mutations; mounted on orders.ts and reviews.ts and verified in audit.test.ts and orders.test.ts."
     },
     {
       "id": "DEBT-020",
@@ -254,7 +256,7 @@
       "identified_at": "2026-11-28T18:25:00+07:00",
       "owner": "DevOps Engineer",
       "repayment_plan": "Add full workspace build and typecheck to quality-gates, introduce [env.staging] with smoke tests, add D1 Time Travel pre-migration checkpoints, and pin SHA/artifact upload for SBOM.",
-      "progress": "Added @ecommerce/contract typecheck, public-api tsc --noEmit, storefront-ui tsc --noEmit, and admin-ui Vite build to quality-gates in .github/workflows/deploy.yml. Remaining: add admin-api tsc after DEBT-013 schema unification, [env.staging], D1 Time Travel backup, and SBOM artifact upload."
+      "progress": "Added @ecommerce/contract typecheck, public-api tsc --noEmit, storefront-ui tsc --noEmit, admin-ui Vite build, SBOM artifact upload (actions/upload-artifact@v4), and post-deploy curl smoke checks to .github/workflows/deploy.yml. Remaining: add admin-api tsc after DEBT-013 schema unification, [env.staging], and D1 Time Travel backup."
     },
     {
       "id": "DEBT-022",

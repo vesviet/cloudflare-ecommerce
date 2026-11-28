@@ -28,17 +28,110 @@ type Bindings = {
   PRODUCTS_R2: R2Bucket
   CMS_R2: R2Bucket
   EVENT_QUEUE: Queue
+  CART_RECOVERY_QUEUE?: Queue
   JWT_SECRET: string
   PARTNER_API_KEYS: string
   STRIPE_SECRET_KEY: string
   STRIPE_WEBHOOK_SECRET: string
   RESEND_API_KEY: string
+  FROM_EMAIL?: string
   STOREFRONT_URL: string
   // RISK-01 FIX: Comma-separated list of allowed CORS origins for production.
   // Set via wrangler.toml [vars] or `wrangler secret put ALLOWED_ORIGINS`.
   // Example: "https://aura.store,https://www.aura.store"
   ALLOWED_ORIGINS?: string
   INVENTORY_DO: DurableObjectNamespace
+}
+
+const getFromEmail = (env: Bindings) => env.FROM_EMAIL || 'Aura Store <orders@tanhdev.com>'
+
+async function resolveOrderRecipientEmail(db: any, orderId: string): Promise<string | null> {
+  const order = await db
+    .select()
+    .from(schema.orders)
+    .where(eq(schema.orders.id, orderId))
+    .get()
+
+  let recipientEmail: string | null = order?.guest_email ?? null
+  if (!recipientEmail && order?.customer_id) {
+    const customer = await db
+      .select()
+      .from(schema.customers)
+      .where(eq(schema.customers.id, order.customer_id))
+      .get()
+    recipientEmail = customer?.email ?? null
+  }
+  return recipientEmail
+}
+
+async function dispatchAbandonedCartEmail(
+  db: any,
+  env: Bindings,
+  cartId: string,
+  customerId: string
+): Promise<boolean> {
+  const cartRow = await db
+    .select({
+      status: schema.carts.status,
+      abandoned_email_sent_at: schema.carts.abandoned_email_sent_at,
+    })
+    .from(schema.carts)
+    .where(eq(schema.carts.id, cartId))
+    .get()
+
+  if (cartRow && (cartRow.status !== 'active' || cartRow.abandoned_email_sent_at != null)) {
+    return false
+  }
+
+  const customer = await db
+    .select({ email: schema.customers.email, firstName: schema.customers.first_name })
+    .from(schema.customers)
+    .where(eq(schema.customers.id, customerId))
+    .get()
+
+  if (!customer) return false
+
+  if (customer.email && env.RESEND_API_KEY) {
+    const recoveryToken = await signJWT(
+      { cart_id: cartId, scope: 'cart-recovery' },
+      env.JWT_SECRET
+    )
+    const recoveryUrl = `${env.STOREFRONT_URL || 'https://aura-shop.tanhdev.com'}/checkout/recovery?token=${encodeURIComponent(recoveryToken)}`
+    const emailRes = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: getFromEmail(env),
+        to: [customer.email],
+        subject: `Did you forget something, ${customer.firstName || 'there'}?`,
+        html: `
+          <h2 style="font-family:sans-serif">Your cart is waiting!</h2>
+          <p style="font-family:sans-serif;color:#666">You left some items in your cart. Come back and complete your purchase.</p>
+          <a href="${recoveryUrl}" style="display:inline-block;padding:10px 20px;background:#000;color:#fff;text-decoration:none;border-radius:4px;font-family:sans-serif;">Resume Checkout</a>
+        `,
+      }),
+    })
+
+    if (!emailRes.ok) {
+      console.error(`[CartRecovery] Resend API error for cart ${cartId}:`, await emailRes.text())
+      return false
+    }
+  } else if (!env.RESEND_API_KEY) {
+    console.log(`[CartRecovery] (Mock) Sent abandoned cart email for cart ${cartId}`)
+  } else {
+    return false
+  }
+
+  await db
+    .update(schema.carts)
+    .set({ abandoned_email_sent_at: Math.floor(Date.now() / 1000) })
+    .where(eq(schema.carts.id, cartId))
+    .run()
+
+  return true
 }
 
 const app = new Hono<{ Bindings: Bindings }>()
@@ -126,27 +219,28 @@ export default {
       return
     }
 
+    if (batch.queue === 'cart-recovery-queue-prod') {
+      for (const msg of batch.messages) {
+        try {
+          const payload = msg.body || {}
+          if (payload.cartId && payload.customerId) {
+            await dispatchAbandonedCartEmail(db, env, payload.cartId, payload.customerId)
+          }
+          msg.ack()
+        } catch (err) {
+          console.error(`[Queue] Fatal error processing cart recovery:`, err)
+          msg.retry()
+        }
+      }
+      return
+    }
+
     for (const msg of batch.messages) {
       try {
         const payload = msg.body
 
         if (payload.type === 'ORDER_SUCCESS') {
-          const order = await db
-            .select()
-            .from(schema.orders)
-            .where(eq(schema.orders.id, payload.orderId))
-            .get()
-
-          // Resolve recipient: guest email or registered customer email
-          let recipientEmail: string | null = order?.guest_email ?? null
-          if (!recipientEmail && order?.customer_id) {
-            const customer = await db
-              .select()
-              .from(schema.customers)
-              .where(eq(schema.customers.id, order.customer_id))
-              .get()
-            recipientEmail = customer?.email ?? null
-          }
+          const recipientEmail = await resolveOrderRecipientEmail(db, payload.orderId)
 
           if (recipientEmail && env.RESEND_API_KEY) {
             const shortId = payload.orderId.slice(0, 8).toUpperCase()
@@ -157,7 +251,7 @@ export default {
                 'Content-Type': 'application/json',
               },
               body: JSON.stringify({
-                from: 'Aura Store <orders@aura.store>',
+                from: getFromEmail(env),
                 to: [recipientEmail],
                 subject: `Order Confirmed #${shortId}`,
                 html: `
@@ -179,21 +273,7 @@ export default {
           }
 
         } else if (payload.type === 'ORDER_SHIPPED') {
-          const order = await db
-            .select()
-            .from(schema.orders)
-            .where(eq(schema.orders.id, payload.orderId))
-            .get()
-
-          let recipientEmail: string | null = order?.guest_email ?? null
-          if (!recipientEmail && order?.customer_id) {
-            const customer = await db
-              .select()
-              .from(schema.customers)
-              .where(eq(schema.customers.id, order.customer_id))
-              .get()
-            recipientEmail = customer?.email ?? null
-          }
+          const recipientEmail = await resolveOrderRecipientEmail(db, payload.orderId)
 
           if (recipientEmail && env.RESEND_API_KEY) {
             const shortId = payload.orderId.slice(0, 8).toUpperCase()
@@ -204,7 +284,7 @@ export default {
                 'Content-Type': 'application/json',
               },
               body: JSON.stringify({
-                from: 'Aura Store <orders@aura.store>',
+                from: getFromEmail(env),
                 to: [recipientEmail],
                 subject: `Order Shipped #${shortId}`,
                 html: `
@@ -225,6 +305,40 @@ export default {
             }
           } else if (!env.RESEND_API_KEY) {
             console.warn('[Queue Email] RESEND_API_KEY not set — skipping shipping email')
+          }
+
+        } else if (payload.type === 'ORDER_DELIVERED') {
+          const recipientEmail = await resolveOrderRecipientEmail(db, payload.orderId)
+
+          if (recipientEmail && env.RESEND_API_KEY) {
+            const shortId = String(payload.orderId || '').slice(0, 8).toUpperCase()
+            const emailRes = await fetch('https://api.resend.com/emails', {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${env.RESEND_API_KEY}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                from: getFromEmail(env),
+                to: [recipientEmail],
+                subject: `Order Delivered #${shortId}`,
+                html: `
+                  <h2 style="font-family:sans-serif">Your order has been delivered!</h2>
+                  <p style="font-family:sans-serif;color:#666">Your package was marked as delivered.</p>
+                  <p style="font-family:sans-serif"><strong>Order ID:</strong> <code>${payload.orderId}</code></p>
+                  <p style="font-family:sans-serif"><strong>Carrier:</strong> ${payload.carrierName || 'Carrier'}</p>
+                  <p style="font-family:sans-serif"><strong>Tracking Number:</strong> <code>${payload.trackingNumber || ''}</code></p>
+                `,
+              }),
+            })
+
+            if (!emailRes.ok) {
+              console.error(`[Queue Email] Resend API error for delivered order ${payload.orderId}:`, await emailRes.text())
+            } else {
+              console.log(`[Queue Email] Delivery confirmation sent for order ${payload.orderId}`)
+            }
+          } else if (!env.RESEND_API_KEY) {
+            console.warn('[Queue Email] RESEND_API_KEY not set — skipping delivery email')
           }
 
         } else if (payload.type === 'AFFILIATE_COMMISSION') {
@@ -356,51 +470,12 @@ export default {
       for (const cart of abandonedCarts) {
         try {
           if (cart.customer_id) {
-            const customer = await db.select({ email: schema.customers.email, firstName: schema.customers.first_name })
-              .from(schema.customers)
-              .where(eq(schema.customers.id, cart.customer_id))
-              .get();
-              
-            if (customer && customer.email && env.RESEND_API_KEY) {
-              // Signed recovery link lets the storefront restore this exact cart server-side.
-              const recoveryToken = await signJWT(
-                { cart_id: cart.id, scope: 'cart-recovery' },
-                env.JWT_SECRET
-              );
-              const recoveryUrl = `${env.STOREFRONT_URL || 'https://aura-shop.tanhdev.com'}/checkout/recovery?token=${encodeURIComponent(recoveryToken)}`;
-              const emailRes = await fetch('https://api.resend.com/emails', {
-                method: 'POST',
-                headers: {
-                  Authorization: `Bearer ${env.RESEND_API_KEY}`,
-                  'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({
-                  from: 'Aura Store <hello@aura.store>',
-                  to: [customer.email],
-                  subject: `Did you forget something, ${customer.firstName || 'there'}?`,
-                  html: `
-                    <h2 style="font-family:sans-serif">Your cart is waiting!</h2>
-                    <p style="font-family:sans-serif;color:#666">You left some items in your cart. Come back and complete your purchase.</p>
-                    <a href="${recoveryUrl}" style="display:inline-block;padding:10px 20px;background:#000;color:#fff;text-decoration:none;border-radius:4px;font-family:sans-serif;">Resume Checkout</a>
-                  `,
-                }),
-              });
-
-              if (emailRes.ok) {
-                cartRecoveryCount++;
-                await db.update(schema.carts)
-                  .set({ abandoned_email_sent_at: Math.floor(Date.now() / 1000) })
-                  .where(eq(schema.carts.id, cart.id)).run();
-              } else {
-                console.error(`[Cron] Resend API error for cart recovery:`, await emailRes.text());
-              }
-            } else if (customer && !env.RESEND_API_KEY) {
-              // Dummy send if no API key
+            if (env.CART_RECOVERY_QUEUE) {
+              await env.CART_RECOVERY_QUEUE.send({ cartId: cart.id, customerId: cart.customer_id });
               cartRecoveryCount++;
-              await db.update(schema.carts)
-                .set({ abandoned_email_sent_at: Math.floor(Date.now() / 1000) })
-                .where(eq(schema.carts.id, cart.id)).run();
-              console.log(`[Cron] (Mock) Sent abandoned cart email for cart ${cart.id}`);
+            } else {
+              const sent = await dispatchAbandonedCartEmail(db, env, cart.id, cart.customer_id);
+              if (sent) cartRecoveryCount++;
             }
           }
         } catch (err: any) {
@@ -409,7 +484,7 @@ export default {
       }
 
       if (cartRecoveryCount > 0) {
-        console.log(`[Cron] Hourly: sent ${cartRecoveryCount} abandoned cart emails`);
+        console.log(`[Cron] Hourly: ${env.CART_RECOVERY_QUEUE ? 'queued' : 'sent'} ${cartRecoveryCount} abandoned cart emails`);
       }
 
       // Hourly: cleanup expired idempotency keys (I-12 / TA-2)

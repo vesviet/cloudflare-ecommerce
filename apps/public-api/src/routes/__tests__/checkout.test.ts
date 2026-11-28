@@ -65,15 +65,29 @@ vi.mock('@ecommerce/database', () => {
       settings: { id: 'settings', key: 'key', value: 'value', type: 'type' },
       checkoutIdempotency: { key: 'key', status: 'status', response_json: 'response_json', expires_at: 'expires_at', order_id: 'order_id' },
       idempotencyKeys: { id: 'id', status: 'status' },
+      priceListItems: { product_id: 'product_id', price: 'price', price_list_id: 'price_list_id' },
+      priceLists: { id: 'id', type: 'type' },
     },
     createDb: vi.fn().mockImplementation(() => {
       let currentTableKey: string | null = null
       return {
         select: vi.fn().mockImplementation(() => ({
           from: vi.fn().mockImplementation((_tbl: any) => {
-            currentTableKey = _tbl?.id || _tbl?.key || null
-            return {
+            currentTableKey = _tbl?.id || _tbl?.key || _tbl?.product_id || null
+            const fromChain: any = {
+              innerJoin: vi.fn().mockImplementation((_joinTbl: any) => {
+                if (_joinTbl?.type === 'type') currentTableKey = 'base_price_list'
+                return fromChain
+              }),
               where: vi.fn().mockImplementation((_cond: any) => {
+                if (currentTableKey === 'base_price_list') {
+                  return {
+                    get: vi.fn().mockResolvedValue(null),
+                    all: vi.fn().mockResolvedValue([
+                      { product_id: 'var-1', price: 250000 }
+                    ]),
+                  }
+                }
                 if (currentTableKey === 'key') {
                   return {
                     get: vi.fn().mockImplementation(async () => idemStore.get('idem_record') || null),
@@ -111,6 +125,7 @@ vi.mock('@ecommerce/database', () => {
               get: vi.fn().mockResolvedValue({ id: 'cust_1' }),
               all: vi.fn().mockResolvedValue([]),
             }
+            return fromChain
           })
         })),
         insert: vi.fn().mockImplementation((_tbl: any) => {
@@ -384,7 +399,8 @@ describe('Checkout API Unit Tests', () => {
       0,
       0,
       expect.any(Array),
-      undefined
+      undefined,
+      'attacker@example.com'
     );
     expect(OrderService.processCheckout).toHaveBeenCalledWith(
       expect.anything(),
@@ -425,7 +441,8 @@ describe('Checkout API Unit Tests', () => {
       0,
       10000,
       expect.any(Array),
-      undefined
+      undefined,
+      'member@example.com'
     );
     expect(OrderService.processCheckout).toHaveBeenCalledWith(
       expect.anything(),
@@ -455,5 +472,23 @@ describe('Checkout API Unit Tests', () => {
     expect(res.status).toBe(503);
     const data = await res.json() as any;
     expect(data.success).toBe(false);
+  });
+
+  it('Pricing: /validate-prices queries only base price lists via innerJoin', async () => {
+    const { eq } = await import('drizzle-orm');
+    vi.clearAllMocks();
+    const res = await checkout.request('/validate-prices', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        items: [{ id: 'var-1', product_id: 'prod-1' }]
+      })
+    }, mockEnv);
+
+    expect(res.status).toBe(200);
+    const data = await res.json() as any;
+    expect(data.success).toBe(true);
+    expect(data.updates).toEqual([{ id: 'var-1', price: 250000, changed: false }]);
+    expect(eq).toHaveBeenCalledWith('type', 'base');
   });
 });

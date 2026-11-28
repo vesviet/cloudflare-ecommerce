@@ -174,3 +174,23 @@ jobs:
           path: .
           format: 'spdx-json'
           output-file: 'sbom.spdx.json'
+
+      - name: 📤 Upload SBOM Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-spdx
+          path: sbom.spdx.json
+          retention-days: 30
+
+      - name: 🧪 Post-Deploy Smoke Checks
+        run: |
+          for url in \
+            "https://api-shop.tanhdev.com/openapi.json" \
+            "https://api-shop.tanhdev.com/.well-known/api-catalog" \
+            "https://api-shop.tanhdev.com/api/checkout/shipping-estimate?postcode=700000" \
+            "https://aura-shop.tanhdev.com/auth.md" \
+            "https://aura-shop.tanhdev.com/llms.txt" \
+            "https://aura-shop.tanhdev.com/.well-known/agent-card.json"; do
+            echo "Checking $url..."
+            curl -fsS -m 15 "$url" > /dev/null
+          done

@@ -5,7 +5,7 @@ vi.mock('cloudflare:workers', () => ({
 }));
 
 import { Hono } from 'hono';
-import { auditMiddleware } from '../audit';
+import { auditMiddleware, createAuditMiddleware } from '../audit';
 
 const mockExecute = vi.fn();
 const mockValues = vi.fn().mockReturnValue({ execute: mockExecute });
@@ -169,5 +169,36 @@ describe('Admin API Audit Middleware', () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as any;
     expect(body.success).toBe(true);
+  });
+
+  it('TC-AUDIT-07: Generalized createAuditMiddleware captures entity_type, entity_id, method, and path for non-promotion domains', async () => {
+    const app = new Hono<{ Bindings: any; Variables: any }>();
+    app.use('*', createAuditMiddleware('return'));
+    app.post('/returns/:id/process', (c) => {
+      c.set('adminUser', { id: 'admin_mgr', email: 'mgr@tanhdev.com', role: 'manager' });
+      return c.json({ success: true }, 200);
+    });
+    app.get('/returns', (c) => c.json({ success: true }, 200));
+
+    await app.fetch(new Request('http://localhost/returns'), { DB: {} });
+    expect(mockInsert).not.toHaveBeenCalled();
+
+    const res = await app.fetch(new Request('http://localhost/returns/rma_99/process', { method: 'POST' }), { DB: {} });
+    expect(res.status).toBe(200);
+    expect(mockInsert).toHaveBeenCalledTimes(1);
+    expect(mockValues).toHaveBeenCalledWith(
+      expect.objectContaining({
+        admin_id: 'admin_mgr',
+        entity_type: 'return',
+        entity_id: 'rma_99',
+        action: 'POST /returns/rma_99/process',
+        payload_json: JSON.stringify({
+          diff_json: null,
+          ip_address: 'unknown',
+          method: 'POST',
+          path: '/returns/rma_99/process',
+        }),
+      })
+    );
   });
 });

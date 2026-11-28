@@ -102,7 +102,9 @@ export class OrderService {
       if (orderData.loyaltyPointsApplied && orderData.loyaltyPointsApplied > 0 && orderData.customerId) {
         await LoyaltyService.refundPoints(drizzleDb, orderData.customerId, orderData.orderId, orderData.loyaltyPointsApplied);
       }
-      
+
+      await PromotionRulesEngine.releaseUsageForOrder(drizzleDb, orderData.orderId);
+
       throw new Error('Out of stock or inventory lock failed');
     }
 
@@ -201,6 +203,8 @@ export class OrderService {
         }
       }
 
+      await PromotionRulesEngine.releaseUsageForOrder(drizzleDb, orderId);
+
       return true;
     }
 
@@ -294,6 +298,8 @@ export class OrderService {
           console.error('Failed to parse applied_promotions_json for reversion', e);
         }
       }
+
+      await PromotionRulesEngine.releaseUsageForOrder(drizzleDb, orderId);
 
       return true;
     }

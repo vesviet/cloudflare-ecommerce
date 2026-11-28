@@ -28,13 +28,15 @@ export class PaymentService {
     baseShippingCents: number = 0,
     redeemPoints?: number,
     cartItems?: Array<{ product_id: string; quantity: number; price: number }>,
-    excludeProductIds?: string[]
+    excludeProductIds?: string[],
+    customerEmail?: string
   ) {
     const rulesRes = await PromotionRulesEngine.evaluateCart({
       db,
       subTotal: subTotalCents,
       baseShippingFee: baseShippingCents,
       customerId: customer_id,
+      customerEmail,
       cartItems: cartItems || [],
       excludeProductIds
     });

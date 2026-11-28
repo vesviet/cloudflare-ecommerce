@@ -335,5 +335,26 @@ describe('OrderService.completeOrder', () => {
       ])
     );
   });
+
+  it('TC-OSC-54: cancelOrderAndRestock releases automatic promotion rule usage locks', async () => {
+    const { mockDb } = makeCouponDb(1);
+    const deleteRun = vi.fn().mockResolvedValue({ meta: { changes: 1 } });
+    mockDb.delete = vi.fn(() => ({ where: () => ({ run: deleteRun }) }));
+
+    (OrderRepository.updateOrderStatus as any).mockResolvedValue(true);
+    (OrderRepository.getOrderItems as any).mockResolvedValue([{ product_id: 'prod-1', quantity: 1 }]);
+    mockDb.get = vi.fn()
+      .mockResolvedValueOnce({ status: 'confirmed', location_id: 'loc-1', applied_promotions_json: null })
+      .mockResolvedValueOnce(null);
+    mockDb.all = vi.fn()
+      .mockResolvedValueOnce([]) // FlashSaleService.releaseQuotaForOrder
+      .mockResolvedValueOnce([]) // clawbackAwardedPoints
+      .mockResolvedValueOnce([{ id: 'u-rule-1', promotion_id: 'rule-1', kind: 'rule', order_id: 'ord-cancel-rule' }]);
+
+    const cancelled = await OrderService.cancelOrderAndRestock(mockDb, mockDb, 'ord-cancel-rule');
+    expect(cancelled).toBe(true);
+    expect(mockDb.update).toHaveBeenCalled();
+    expect(deleteRun).toHaveBeenCalledTimes(1);
+  });
 });
 

@@ -1,4 +1,4 @@
-import { eq, and, sql, inArray } from 'drizzle-orm';
+import { eq, and, or, sql, inArray } from 'drizzle-orm';
 import * as localSchema from './local-schema';
 
 /**
@@ -248,17 +248,28 @@ export class PromotionRulesEngine {
     if (rules.length === 0) return result;
 
     const resolvedTier = await resolveCustomerTier(ctx.db, ctx.customerId);
-    let remainingSubtotal = ctx.subTotal;
 
     // Flash-isolated view of the cart for rule eligibility math.
     const excluded = new Set(ctx.excludeProductIds || []);
     const ruleCart = excluded.size > 0
       ? ctx.cartItems.filter(i => !excluded.has(i.product_id))
       : ctx.cartItems;
-    const ruleCtx: RulesCartContext = { ...ctx, cartItems: ruleCart };
+    if (ruleCart.length === 0) return result;
+
+    const eligibleSubtotal = excluded.size > 0
+      ? ruleCart.reduce((s, i) => s + i.price * i.quantity, 0)
+      : ctx.subTotal;
+    let remainingSubtotal = eligibleSubtotal;
+    const ruleCtx: RulesCartContext = { ...ctx, subTotal: eligibleSubtotal, cartItems: ruleCart };
 
     for (const rule of rules) {
       if (!isTargeted(rule.target_customer_tier, resolvedTier)) continue;
+
+      const perUserLimit = rule.usage_limit_per_user != null ? Number(rule.usage_limit_per_user) : null;
+      if (perUserLimit !== null && perUserLimit > 0 && (ctx.customerId || ctx.customerEmail)) {
+        const usedCount = await countUserRuleUsages(ctx.db, rule.id, ctx.customerId, ctx.customerEmail);
+        if (usedCount >= perUserLimit) continue;
+      }
 
       const outcome = computeRuleDiscount(rule, ruleCtx, remainingSubtotal);
       if (!outcome) continue;
@@ -354,6 +365,21 @@ export class PromotionRulesEngine {
     if (!appliedRules || appliedRules.length === 0) return;
 
     for (const rule of appliedRules) {
+      if ((customerId || customerEmail) && typeof drizzleDb?.select === 'function') {
+        const ruleRow = await drizzleDb
+          .select({ usage_limit_per_user: localSchema.promotionRules.usage_limit_per_user })
+          .from(localSchema.promotionRules)
+          .where(eq(localSchema.promotionRules.id, rule.ruleId))
+          .get();
+        const perUserLimit = ruleRow?.usage_limit_per_user != null ? Number(ruleRow.usage_limit_per_user) : null;
+        if (perUserLimit !== null && perUserLimit > 0) {
+          const usedCount = await countUserRuleUsages(drizzleDb, rule.ruleId, customerId, customerEmail);
+          if (usedCount >= perUserLimit) {
+            throw new Error(`Promotion rule "${rule.name}" per-user usage limit reached`);
+          }
+        }
+      }
+
       const locked = await drizzleDb
         .update(localSchema.promotionRules)
         .set({ times_used: sql`times_used + 1` })
@@ -379,6 +405,80 @@ export class PromotionRulesEngine {
       });
     }
   }
+
+  /**
+   * Releases rule usage locks and deletes promotion_usages audit rows when an
+   * order fails, is cancelled, or is refunded.
+   */
+  static async releaseUsageForOrder(drizzleDb: any, orderId: string): Promise<void> {
+    if (!orderId || typeof drizzleDb?.select !== 'function') return;
+
+    const usages = await drizzleDb
+      .select()
+      .from(localSchema.promotionUsages)
+      .where(and(
+        eq(localSchema.promotionUsages.order_id, orderId),
+        eq(localSchema.promotionUsages.kind, 'rule')
+      ))
+      .all();
+
+    if (!Array.isArray(usages) || usages.length === 0) return;
+
+    const countsByRule = new Map<string, number>();
+    for (const row of usages) {
+      if (row?.promotion_id) {
+        countsByRule.set(row.promotion_id, (countsByRule.get(row.promotion_id) ?? 0) + 1);
+      }
+    }
+
+    for (const [ruleId, count] of countsByRule.entries()) {
+      await drizzleDb
+        .update(localSchema.promotionRules)
+        .set({ times_used: sql`MAX(0, times_used - ${count})` })
+        .where(and(
+          eq(localSchema.promotionRules.id, ruleId),
+          sql`times_used > 0`
+        ))
+        .run();
+    }
+
+    if (typeof drizzleDb?.delete === 'function') {
+      await drizzleDb
+        .delete(localSchema.promotionUsages)
+        .where(and(
+          eq(localSchema.promotionUsages.order_id, orderId),
+          eq(localSchema.promotionUsages.kind, 'rule')
+        ))
+        .run();
+    }
+  }
+}
+
+/** Counts prior rule usages matching either customerId or customerEmail. */
+async function countUserRuleUsages(
+  db: any,
+  ruleId: string,
+  customerId?: string,
+  customerEmail?: string
+): Promise<number> {
+  const identityClauses: any[] = [];
+  if (customerId) identityClauses.push(eq(localSchema.promotionUsages.customer_id, customerId));
+  if (customerEmail) identityClauses.push(eq(localSchema.promotionUsages.email, customerEmail));
+  if (identityClauses.length === 0 || typeof db?.select !== 'function') return 0;
+
+  const identityExpr = identityClauses.length === 1 ? identityClauses[0] : or(...identityClauses);
+  const row = await db
+    .select({ count: sql<number>`count(*)` })
+    .from(localSchema.promotionUsages)
+    .where(and(
+      eq(localSchema.promotionUsages.promotion_id, ruleId),
+      eq(localSchema.promotionUsages.kind, 'rule'),
+      identityExpr
+    ))
+    .get();
+
+  const n = Number(row?.count ?? 0);
+  return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
 /** Helper building the atomic global-limit guard clause. */
