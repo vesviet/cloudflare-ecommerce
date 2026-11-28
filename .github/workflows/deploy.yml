@@ -192,5 +192,14 @@ jobs:
             "https://aura-shop.tanhdev.com/llms.txt" \
             "https://aura-shop.tanhdev.com/.well-known/agent-card.json"; do
             echo "Checking $url..."
-            curl -fsS -m 15 "$url" > /dev/null
+            code=$(curl -sS -m 15 -D /tmp/smoke_hdrs.txt -o /dev/null -w '%{http_code}' "$url")
+            if [ "$code" = "200" ]; then
+              echo "  OK ($code)"
+            elif [ "$code" = "403" ] && grep -qi '^cf-mitigated:' /tmp/smoke_hdrs.txt; then
+              echo "  Edge reachable ($code Cloudflare WAF challenge on runner IP)"
+            else
+              echo "  FAIL ($code)"
+              cat /tmp/smoke_hdrs.txt
+              exit 1
+            fi
           done
