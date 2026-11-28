@@ -51,7 +51,11 @@ export const CheckoutSchema = z.object({
   utm_campaign: z.string().optional(),
   accepts_marketing: z.union([z.boolean(), z.number().transform(v => Boolean(v))]).optional(),
   turnstileToken: z.string().optional(),
+  payment_method: z.enum(['cod', 'bank_transfer', 'stripe']).default('cod'),
+  selected_address_id: z.string().uuid().optional(),
+  guest_address: z.record(z.any()).optional(),
   redeem_points: z.number().int().nonnegative().optional(),
+  is_b2b: z.boolean().optional(),
   b2b_company: z.string().optional(),
   b2b_vat_id: z.string().optional(),
 }).openapi('Checkout')
@@ -320,6 +324,7 @@ export const CustomerProfileUpdateSchema = z.object({
 
 // Re-export admin schemas
 export * from './admin'
+export { openApiDocument } from './generated-openapi'
 // Export Inferred Types
 export type Product = z.infer<typeof ProductSchema>;
 export type CheckoutInput = z.infer<typeof CheckoutSchema>;

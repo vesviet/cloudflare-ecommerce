@@ -25,15 +25,17 @@ export class OrderRepository {
     taxLinesJson?: any;
     shippingLinesJson?: any;
     locationId?: string;
+    initialStatus?: 'pending_payment' | 'pending' | 'confirmed';
   }): Promise<void> {
     const batchQueries: any[] = [];
+    const status = orderData.initialStatus || 'pending_payment';
 
     batchQueries.push(
       db.insert(localSchema.orders).values({
         id: orderData.orderId,
         customer_id: orderData.customerId || null,
         guest_email: orderData.customerId ? null : orderData.email,
-        status: 'pending_payment',
+        status,
         location_id: orderData.locationId || null,
         total_amount: orderData.totalAmount,
         shipping_fee: orderData.shippingFeeCents,

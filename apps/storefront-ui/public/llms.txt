@@ -1,0 +1,39 @@
+# TanhDev Commerce (Aura Store / Sober Furniture)
+
+> Serverless edge e-commerce storefront and public catalog API running on Cloudflare Pages and Cloudflare Workers.
+
+## Canonical Origins
+- Storefront UI: https://aura-shop.tanhdev.com
+- Public API: https://api-shop.tanhdev.com
+
+## Storefront Pages
+- Home & Flash Sales: https://aura-shop.tanhdev.com/
+- Product Detail: https://aura-shop.tanhdev.com/product/{slug}
+- Category Listing: https://aura-shop.tanhdev.com/category/{slug}
+- Blog & Editorial: https://aura-shop.tanhdev.com/blog
+- Events: https://aura-shop.tanhdev.com/events
+- Guest Order Tracking: https://aura-shop.tanhdev.com/track-order
+
+## Public Read-Only APIs
+- List Products: `GET https://api-shop.tanhdev.com/api/products` (optional `?category={slug}`)
+- Search Products: `GET https://api-shop.tanhdev.com/api/products/search?q={query}`
+- Product Detail: `GET https://api-shop.tanhdev.com/api/products/{slug}`
+- Categories: `GET https://api-shop.tanhdev.com/api/categories`
+- Active Flash Sale: `GET https://api-shop.tanhdev.com/api/flash-sales/active`
+- Shipping Estimate: `GET https://api-shop.tanhdev.com/api/checkout/shipping-estimate?postcode={code}`
+- Guest Order Tracking: `POST https://api-shop.tanhdev.com/api/orders/track` (`{ order_id, email }`)
+
+## Machine Discovery & Feeds
+- OpenAPI 3.0 Spec: https://api-shop.tanhdev.com/openapi.json
+- API Catalog (RFC 9727): https://aura-shop.tanhdev.com/.well-known/api-catalog
+- Worker API Catalog (RFC 9727): https://api-shop.tanhdev.com/.well-known/api-catalog
+- A2A Agent Card (v1.0): https://aura-shop.tanhdev.com/.well-known/agent-card.json
+- AI Catalog Index: https://aura-shop.tanhdev.com/.well-known/ai-catalog.json
+- Auth Discovery: https://aura-shop.tanhdev.com/auth.md
+- Sitemap Index: https://aura-shop.tanhdev.com/sitemap.xml
+- Blog RSS Feed: https://aura-shop.tanhdev.com/feed
+- Google Merchant Feed: https://api-shop.tanhdev.com/feeds/google-merchant.xml
+
+## Constraints for Automated Clients
+- Respect `robots.txt` directives (`/checkout`, `/my-account`, and `/dashboard` are disallowed).
+- Do not submit automated write requests to checkout, review, or lead endpoints protected by Cloudflare Turnstile and rate limits.

@@ -40,8 +40,17 @@ jobs:
       - name: 🔍 Run Linter (ESLint)
         run: pnpm run lint
 
-      - name: 🔎 Type-check core-services (standalone, DEBT-011)
-        run: pnpm --filter @ecommerce/core-services typecheck
+      - name: 🔎 Type-check workspaces
+        run: |
+          pnpm --filter @ecommerce/contract typecheck
+          pnpm --filter @ecommerce/core-services typecheck
+          pnpm --filter public-api exec tsc --noEmit
+          pnpm --filter storefront-ui exec tsc --noEmit
+
+      - name: 🏗️ Build Admin UI (Vite)
+        env:
+          VITE_API_URL: ${{ vars.VITE_API_URL || 'https://admin.tanhdev.com/api' }}
+        run: pnpm --filter admin-ui run build
 
       - name: 🧪 Run Automated Tests (Vitest)
         run: pnpm test

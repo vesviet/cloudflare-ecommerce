@@ -107,6 +107,9 @@ describe('CatalogService', () => {
       expect(result?.images).toEqual([{ url: '/hero.png', alt_text: 'Hero' }]);
       expect(result?.variations).toHaveLength(1);
       expect(result?.variations[0].stock).toBe(5);
+
+      const sqlText = JSON.stringify(mockDb.get.mock.calls[0][0]);
+      expect(sqlText).toContain('deleted_at IS NULL');
     });
   });
 

@@ -1,0 +1,25 @@
+{
+  "linkset": [
+    {
+      "anchor": "https://api-shop.tanhdev.com",
+      "service-meta": [
+        {
+          "href": "https://api-shop.tanhdev.com/openapi.json",
+          "type": "application/openapi+json"
+        }
+      ],
+      "service-doc": [
+        {
+          "href": "https://aura-shop.tanhdev.com/llms.txt",
+          "type": "text/markdown"
+        }
+      ],
+      "status": [
+        {
+          "href": "https://api-shop.tanhdev.com/",
+          "type": "text/plain"
+        }
+      ]
+    }
+  ]
+}

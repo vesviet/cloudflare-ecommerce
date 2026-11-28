@@ -5,8 +5,9 @@ import { localSchema } from '@ecommerce/core-services';
 import { Bindings } from '../types';
 import { requireRole } from '../middleware/auth';
 import { zValidator } from '@hono/zod-validator';
+import { z } from 'zod';
 import { fulfillSchema, canTransitionOrder } from '@ecommerce/contract';
-import { PaymentService, OrderService, FulfillmentService } from '@ecommerce/core-services';
+import { PaymentService, OrderService, FulfillmentService, RmaService } from '@ecommerce/core-services';
 
 const orders = new Hono<{ Bindings: Bindings }>();
 
@@ -416,18 +417,40 @@ orders.post('/orders/:id/cancel', requireRole(['superadmin', 'manager', 'support
       return c.json({ success: false, error: `Order cannot be cancelled from status: ${current.status}` }, 400);
     }
 
-    await db.update(localSchema.orders)
-      .set({ status: 'cancelled', updated_at: sql`CURRENT_TIMESTAMP` })
-      .where(eq(localSchema.orders.id, orderId));
+    const cancelled = await OrderService.cancelOrderAndRestock(db, c.env, orderId);
+    if (!cancelled) {
+      return c.json({ success: false, error: `Order ${orderId} could not be cancelled` }, 409);
+    }
 
     await db.update(localSchema.landingPageLeads)
       .set({ sync_status: 'cancelled' })
       .where(eq(localSchema.landingPageLeads.order_id, orderId));
 
-    return c.json({ success: true, message: `Order ${orderId} cancelled` });
+    return c.json({ success: true, message: `Order ${orderId} cancelled and inventory restocked` });
   } catch (err: any) {
     return c.json({ success: false, error: err.message }, 500);
   }
 });
+
+// POST: /api/returns/:id/process (Admin approves/rejects manual RMA requests)
+orders.post(
+  '/returns/:id/process',
+  requireRole(['superadmin', 'manager']),
+  zValidator('json', z.object({ action: z.enum(['approve', 'reject']) })),
+  async (c) => {
+    const returnId = c.req.param('id');
+    const { action } = c.req.valid('json');
+    try {
+      const db = createDb(c.env.DB);
+      const result = await RmaService.processRMA(db, c.env, returnId, action, c.env.STRIPE_SECRET_KEY);
+      return c.json(result);
+    } catch (err: any) {
+      const isBadRequest =
+        err.message?.includes('Invalid return request') ||
+        err.message?.includes('not found');
+      return c.json({ success: false, error: err.message }, isBadRequest ? 400 : 500);
+    }
+  }
+);
 
 export default orders;

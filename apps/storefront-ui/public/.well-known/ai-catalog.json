@@ -1,0 +1,39 @@
+{
+  "version": "1.0.0",
+  "operator": {
+    "name": "TanhDev Commerce",
+    "url": "https://aura-shop.tanhdev.com"
+  },
+  "entries": [
+    {
+      "id": "public-api-catalog",
+      "title": "TanhDev Commerce Public API Catalog",
+      "mediaType": "application/linkset+json",
+      "href": "https://aura-shop.tanhdev.com/.well-known/api-catalog"
+    },
+    {
+      "id": "storefront-agent-card",
+      "title": "TanhDev Commerce A2A Agent Card",
+      "mediaType": "application/a2a-agent-card+json",
+      "href": "https://aura-shop.tanhdev.com/.well-known/agent-card.json"
+    },
+    {
+      "id": "public-api-openapi",
+      "title": "TanhDev Commerce OpenAPI 3.0 Specification",
+      "mediaType": "application/openapi+json",
+      "href": "https://api-shop.tanhdev.com/openapi.json"
+    },
+    {
+      "id": "storefront-llms-guide",
+      "title": "Storefront & API LLM Documentation",
+      "mediaType": "text/markdown",
+      "href": "https://aura-shop.tanhdev.com/llms.txt"
+    },
+    {
+      "id": "storefront-auth-discovery",
+      "title": "Authentication & Agentic Registration Discovery",
+      "mediaType": "text/markdown",
+      "href": "https://aura-shop.tanhdev.com/auth.md"
+    }
+  ]
+}

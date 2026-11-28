@@ -121,16 +121,15 @@ export const OrderSummary: React.FC<OrderSummaryProps> = ({
           <span>Shipping</span>
           {isCalculating ? (
              <span className="skeleton-loader" style={{ width: '40px', height: '16px', borderRadius: '4px', display: 'inline-block', background: 'rgba(255,255,255,0.1)', animation: 'pulse 1.5s infinite' }}></span>
-          ) : isFreeShip ? (
-             <span style={{ color: '#4ade80' }}>Free</span>
+          ) : effectiveShippingCents === 0 ? (
+             <span style={{ color: '#4ade80' }}>Free (0 ₫)</span>
           ) : (
              <span>{formatCurrency(effectiveShippingCents)}</span>
           )}
         </div>
-        {/* S2 FIX: VAT is no longer calculated client-side to prevent mismatch with Stripe total */}
         <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
           <span>Tax (VAT)</span>
-          <span style={{ fontStyle: 'italic' }}>Calculated at checkout</span>
+          <span style={{ fontStyle: 'italic' }}>Included in total (VND)</span>
         </div>
         {isB2B && (
           <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
@@ -149,7 +148,7 @@ export const OrderSummary: React.FC<OrderSummaryProps> = ({
       </div>
 
       <p style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginTop: '16px', textAlign: 'center', lineHeight: 1.5 }}>
-        🔒 Payments are encrypted and secured via Stripe.
+        ✓ Thanh toán VNĐ an toàn qua COD hoặc Chuyển khoản ngân hàng (Miễn phí vận chuyển).
       </p>
     </div>
   );

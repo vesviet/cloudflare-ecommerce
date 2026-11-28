@@ -162,7 +162,7 @@ export class CatalogService {
           ORDER BY pa.position ASC
         ) as assets
       FROM products p
-      WHERE (p.slug = ${slug} OR p.id = ${slug}) AND p.status = 'published'
+      WHERE (p.slug = ${slug} OR p.id = ${slug}) AND p.status = 'published' AND p.deleted_at IS NULL
     `) as any;
 
     if (!product) return null;

@@ -407,6 +407,84 @@ describe('Landing Pages Route & Secret Sanitization Verification', () => {
       // assert the batch path is exercised (single atomic call per lead submission).
       expect(mockDbBuilder.batch).toHaveBeenCalled();
     });
+
+    it('P0: COD variant submission deducts exact variant quantity via INVENTORY_DO and creates order item', async () => {
+      clearSettingsCache();
+      mockDbBuilder.get.mockResolvedValueOnce({ id: 'lp_1', product_id: 'prod_1', slug: 'lp-cod' });
+      mockDbBuilder.all
+        .mockResolvedValueOnce([{ stock_quantity: 10 }])
+        .mockResolvedValueOnce([{ product_id: 'var_sofa_oak', price: 4500000 }]);
+
+      const doFetchMock = vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ success: true }), { status: 200 })
+      );
+      const mockEnv = {
+        DB: {} as any,
+        CACHE_KV: {} as any,
+        INVENTORY_DO: {
+          idFromName: vi.fn().mockReturnValue('do_id'),
+          get: vi.fn().mockReturnValue({ fetch: doFetchMock }),
+        } as any,
+      };
+
+      const req = new Request('http://localhost/leads', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          landing_page_id: 'lp_1',
+          customer_name: 'Nguyen Van A',
+          customer_phone: '0901234567',
+          payment_method: 'cod',
+          selected_variants_json: [{ variation_id: 'var_sofa_oak', quantity: 3 }],
+        }),
+      });
+
+      const res = await landingPages.fetch(req, mockEnv, mockExecutionCtx as any);
+      expect(res.status).toBe(200);
+      expect(doFetchMock).toHaveBeenCalledTimes(1);
+      const deductPayload = JSON.parse((doFetchMock.mock.calls[0][1] as any).body);
+      expect(deductPayload.items).toEqual([{ productId: 'var_sofa_oak', quantity: 3 }]);
+      expect(mockDbBuilder.values).toHaveBeenCalledWith(
+        expect.objectContaining({ product_id: 'var_sofa_oak', quantity: 3, price_at_purchase: 4500000 })
+      );
+    });
+
+    it('P0: Rejects COD submission with 409 when DO stock deduction fails', async () => {
+      clearSettingsCache();
+      mockDbBuilder.batch.mockClear();
+      mockDbBuilder.get.mockResolvedValueOnce({ id: 'lp_1', product_id: 'prod_1', slug: 'lp-cod' });
+      mockDbBuilder.all
+        .mockResolvedValueOnce([{ stock_quantity: 2 }])
+        .mockResolvedValueOnce([{ product_id: 'var_sofa_oak', price: 4500000 }]);
+
+      const doFetchMock = vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ success: false }), { status: 200 })
+      );
+      const mockEnv = {
+        DB: {} as any,
+        CACHE_KV: {} as any,
+        INVENTORY_DO: {
+          idFromName: vi.fn().mockReturnValue('do_id'),
+          get: vi.fn().mockReturnValue({ fetch: doFetchMock }),
+        } as any,
+      };
+
+      const req = new Request('http://localhost/leads', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          landing_page_id: 'lp_1',
+          customer_name: 'Nguyen Van B',
+          customer_phone: '0901234567',
+          payment_method: 'cod',
+          selected_variants_json: [{ variation_id: 'var_sofa_oak', quantity: 5 }],
+        }),
+      });
+
+      const res = await landingPages.fetch(req, mockEnv, mockExecutionCtx as any);
+      expect(res.status).toBe(409);
+      expect(mockDbBuilder.batch).not.toHaveBeenCalled();
+    });
   });
 
   describe('3. GET /api/landing-pages/:slug Edge Cases', () => {

@@ -6,31 +6,26 @@ import { PromotionEngine } from './promotion.engine';
 import { PromotionRulesEngine } from './promotion.rules.engine';
 
 /**
- * Payment configuration and technical debt documentation.
- *
- * TECHNICAL DEBT / CURRENCY CONVERSION POLICY:
- * Stripe does not natively support VNĐ settlement for many account types,
- * so DEFAULT_CURRENCY ('usd') is used for Stripe Checkout sessions in this VNĐ business model.
- * Store prices are maintained in VNĐ (STORE_CURRENCY = 'VND').
+ * Payment configuration for the Vietnam (VND) market.
+ * Storefront prices are maintained in integer VND (Stripe zero-decimal currency 'vnd').
  */
 export const PAYMENT_CONFIG = {
-  DEFAULT_CURRENCY: 'usd',
+  DEFAULT_CURRENCY: 'vnd',
   STORE_CURRENCY: 'VND',
 };
 
 export class PaymentService {
   /**
    * Calculates discounts, coupons, and final pricing.
-   * Pipeline (Laravel parity): automatic promotion_rules first, then the
-   * legacy coupon/VIP layer on top; loyalty stacks last inside the engine.
-   * VAT removed per standardization decision #3.
+   * Pipeline: automatic promotion_rules first, then legacy coupon/VIP layer;
+   * loyalty stacks last inside the engine. Free shipping (0 VND) by default.
    */
   static async calculatePricing(
     db: any,
     subTotalCents: number,
     customer_id?: string,
     coupon_code?: string,
-    baseShippingCents: number = 999,
+    baseShippingCents: number = 0,
     redeemPoints?: number,
     cartItems?: Array<{ product_id: string; quantity: number; price: number }>,
     excludeProductIds?: string[]
@@ -90,17 +85,20 @@ export class PaymentService {
     taxAmountCents: number,
     email?: string,
     stripeCustomerId?: string,
-    metadataOverrides?: Record<string, string>
+    metadataOverrides?: Record<string, string>,
+    currency: string = PAYMENT_CONFIG.DEFAULT_CURRENCY
   ) {
+    const normalizedCurrency = currency.toLowerCase();
+    if (normalizedCurrency === 'usd' && PAYMENT_CONFIG.STORE_CURRENCY === 'VND') {
+      throw new Error('Currency mismatch: cannot charge raw VND prices in USD');
+    }
+
     const stripe = new Stripe(stripeSecretKey, { apiVersion: '2024-06-20' as any });
 
     const adjustedSubtotal = subTotal - discountAmount;
     const ratio = subTotal > 0 ? adjustedSubtotal / subTotal : 1;
-    
-    // TODO / TECHNICAL DEBT: Stripe does not natively support VNĐ settlement for many account types,
-    // so PAYMENT_CONFIG.DEFAULT_CURRENCY ('usd') is used for Stripe Checkout sessions in this VNĐ business model.
+
     const stripeLineItems: Stripe.Checkout.SessionCreateParams.LineItem[] = validItems.map(item => {
-      // S3-B FIX (I-14): Log price drift if client sent price_requested and it differs from current price
       if (item.price_requested !== undefined && item.price_requested !== item.price) {
         const varId = item.variation_id || item.id;
         const driftPct = Math.abs(item.price - item.price_requested) / Math.max(item.price_requested, 1) * 100;
@@ -108,7 +106,7 @@ export class PaymentService {
       }
       return {
         price_data: {
-          currency: PAYMENT_CONFIG.DEFAULT_CURRENCY,
+          currency: normalizedCurrency,
           product_data: { name: item.name },
           unit_amount: Math.max(0, Math.round(item.price * ratio)),
         },
@@ -119,7 +117,7 @@ export class PaymentService {
     if (shippingFeeCents > 0) {
       stripeLineItems.push({
         price_data: {
-          currency: PAYMENT_CONFIG.DEFAULT_CURRENCY,
+          currency: normalizedCurrency,
           product_data: { name: 'Standard Shipping' },
           unit_amount: shippingFeeCents,
         },
@@ -130,7 +128,7 @@ export class PaymentService {
     if (taxAmountCents > 0) {
       stripeLineItems.push({
         price_data: {
-          currency: PAYMENT_CONFIG.DEFAULT_CURRENCY,
+          currency: normalizedCurrency,
           product_data: { name: 'Taxes' },
           unit_amount: taxAmountCents,
         },

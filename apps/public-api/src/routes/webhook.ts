@@ -22,7 +22,7 @@ webhook.post('/stripe', async (c) => {
     return c.json({ error: 'Missing Stripe-Signature header' }, 400)
   }
 
-  const stripe = new Stripe(c.env.STRIPE_SECRET_KEY, { apiVersion: '2024-04-10' })
+  const stripe = new Stripe(c.env.STRIPE_SECRET_KEY, { apiVersion: '2024-06-20' as any })
   let event: Stripe.Event
 
   try {
@@ -36,13 +36,12 @@ webhook.post('/stripe', async (c) => {
     return c.json({ error: 'Invalid Stripe signature' }, 400)
   }
 
-  // Push to Queue for async processing
-  if (c.env.STRIPE_WEBHOOK_QUEUE) {
-    await c.env.STRIPE_WEBHOOK_QUEUE.send(event)
-  } else {
-    console.warn('[Webhook] STRIPE_WEBHOOK_QUEUE binding missing')
+  if (!c.env.STRIPE_WEBHOOK_QUEUE) {
+    console.error('[Webhook] STRIPE_WEBHOOK_QUEUE binding missing')
+    return c.json({ error: 'Webhook queue unavailable' }, 503)
   }
 
+  await c.env.STRIPE_WEBHOOK_QUEUE.send(event)
   return c.json({ received: true })
 })
 
@@ -62,12 +61,12 @@ webhook.post('/carrier', zValidator('json', CarrierWebhookSchema), async (c) => 
 
   const payload = c.req.valid('json')
 
-  if (c.env.CARRIER_WEBHOOK_QUEUE) {
-    await c.env.CARRIER_WEBHOOK_QUEUE.send(payload)
-  } else {
-    console.warn('[Webhook] CARRIER_WEBHOOK_QUEUE binding missing')
+  if (!c.env.CARRIER_WEBHOOK_QUEUE) {
+    console.error('[Webhook] CARRIER_WEBHOOK_QUEUE binding missing')
+    return c.json({ error: 'Webhook queue unavailable' }, 503)
   }
 
+  await c.env.CARRIER_WEBHOOK_QUEUE.send(payload)
   return c.json({ received: true })
 })
 

@@ -41,10 +41,13 @@ class MockD1 {
       },
       async all() {
         if (sqlString.includes('SELECT location_id, product_id, stock_quantity FROM inventory_levels')) {
-          const results = Array.from(self.inventory.entries()).map(([key, stock]) => {
-            const [location_id, product_id] = key.split(':');
-            return { location_id, product_id, stock_quantity: stock };
-          });
+          const filterLoc = sqlString.includes('WHERE location_id = ?') ? boundArgs[0] : null;
+          const results = Array.from(self.inventory.entries())
+            .map(([key, stock]) => {
+              const [location_id, product_id] = key.split(':');
+              return { location_id, product_id, stock_quantity: stock };
+            })
+            .filter((row) => !filterLoc || row.location_id === filterLoc);
           return { results };
         }
         if (sqlString.includes('SELECT stock_quantity FROM inventory_levels WHERE product_id = ? AND location_id = ?')) {
@@ -373,5 +376,22 @@ describe('Durable Object and D1 Integration Sync', () => {
     // 7. Verify stock was correctly fetched as 100, decremented by 20, and written back to D1 and DO as 80
     expect(mockD1.getStock('loc_1', 'p_1')).toBe(80);
     expect(mockDoSql.inventory.get('loc_1:p_1')).toBe(80);
+  });
+
+  it('TC-INT-04: Cold start seeding isolates location shard and excludes other locations', async () => {
+    mockD1.setStock('loc_2', 'p_other', 99);
+
+    const orderData = {
+      orderId: 'order-loc1-only',
+      validItems: [{ variation_id: 'p_1', quantity: 2, price: 1000 }],
+      totalAmount: 2000,
+      shippingFeeCents: 0,
+      discountAmount: 0,
+      locationId: 'loc_1',
+    };
+    const res = await OrderService.processCheckout(mockDrizzle, mockEnv, orderData);
+    expect(res.success).toBe(true);
+    expect(mockDoSql.inventory.get('loc_1:p_1')).toBe(48);
+    expect(mockDoSql.inventory.get('loc_2:p_other')).toBeUndefined();
   });
 });

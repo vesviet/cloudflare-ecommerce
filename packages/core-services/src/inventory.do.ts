@@ -41,17 +41,17 @@ export class InventoryLockManagerDO extends DurableObject<{ DB: D1Database }> {
   /**
    * Ensures the Durable Object SQLite database schema is initialized and seeded from D1.
    */
-  async ensureInitialized(): Promise<void> {
+  async ensureInitialized(locationId?: string): Promise<void> {
     if (this.initPromise) {
       return this.initPromise;
     }
     this.initPromise = (async () => {
-      await this.runInitialization();
+      await this.runInitialization(locationId);
     })();
     return this.initPromise;
   }
 
-  private async runInitialization(): Promise<void> {
+  private async runInitialization(locationId?: string): Promise<void> {
     const sql = this.ctx.storage.sql;
     
     // Check if database was already seeded
@@ -65,9 +65,13 @@ export class InventoryLockManagerDO extends DurableObject<{ DB: D1Database }> {
       }
 
       try {
-        const d1Result = await this.env.DB.prepare(
-          'SELECT location_id, product_id, stock_quantity FROM inventory_levels'
-        ).all();
+        const d1Result = locationId
+          ? await this.env.DB.prepare(
+              'SELECT location_id, product_id, stock_quantity FROM inventory_levels WHERE location_id = ?'
+            ).bind(locationId).all()
+          : await this.env.DB.prepare(
+              'SELECT location_id, product_id, stock_quantity FROM inventory_levels'
+            ).all();
 
         if (d1Result.results && d1Result.results.length > 0) {
           this.runInTx(() => {
@@ -299,11 +303,11 @@ export class InventoryLockManagerDO extends DurableObject<{ DB: D1Database }> {
   }
 
   private async handleRequest(request: Request): Promise<Response> {
-    await this.ensureInitialized();
-
     const url = new URL(request.url);
     const body = await request.json() as any;
     const locationId = body.locationId || 'loc-1';
+
+    await this.ensureInitialized(locationId);
 
     if (url.pathname === '/deduct') {
       const success = await this.deductStock(body.items, locationId);

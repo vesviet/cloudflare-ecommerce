@@ -1,51 +1,31 @@
-# Project: cloudflare-ecommerce Checkout Pipeline Refactoring
+# Project: `cloudflare-ecommerce` (TanhDev Commerce / Aura Store & Sober Furniture)
 
-## Architecture
-- `apps/public-api`: Hono.js on Cloudflare Workers (checkout backend API routes)
-- `apps/storefront-ui`: Next.js 14 storefront (checkout page UI & client API layer)
-- `packages/core-services`: Shared business logic (`OrderService`, `InventoryService`, `PaymentService`, `PromotionEngine`)
-- `packages/database`: Drizzle ORM schema on Cloudflare D1 (SQLite)
-- `packages/contract`: Zod schemas / API contracts (`CheckoutSchema`, etc.)
+## 1. Platform Overview
+Serverless e-commerce monorepo built on **Cloudflare Workers**, **Cloudflare Pages**, **Cloudflare D1**, **KV**, **R2**, **Queues**, and **Durable Objects**, managed via **Turborepo** and **pnpm**.
 
-## Feature Inventory
-| # | Feature | Description | Milestone | Source |
-|---|---------|-------------|-----------|--------|
-| 1 | Checkout Research | Deep analysis of full checkout data flow across packages | M1 | ORIGINAL_REQUEST § Task 1 |
-| 2 | Fix checkout/page.tsx | Complete rewrite of storefront-ui checkout page component | M2 | ORIGINAL_REQUEST § Task 2 |
-| 3 | Inventory Shape Mismatch | Align `variation_id`/`id` field names in `InventoryService` & `checkout.ts` & `OrderService` | M3 | ORIGINAL_REQUEST § Task 3 |
-| 4 | Remove Dead Feature Flag | Remove `checkout-v2` dead code path in `checkout.ts` | M4 | ORIGINAL_REQUEST § Task 4 |
-| 5 | Currency Mismatch | Fix USD formatting in `shipping_fee_display` to VNĐ format & comment constants | M5 | ORIGINAL_REQUEST § Task 5 |
-| 6 | Build & Lint Verification | Run build, lint, and tests across storefront-ui, public-api, and core-services | M6 | ORIGINAL_REQUEST § Task 6 |
-| 7 | Git Commit & Push | Commit refactored code with specified commit message | M7 | ORIGINAL_REQUEST § Task 7 |
+- **Storefront (`apps/storefront-ui`):** Next.js 16 + Zustand (`https://aura-shop.tanhdev.com`)
+- **Admin Dashboard (`apps/admin-ui`):** Vite + React 19 (`https://admin.tanhdev.com`)
+- **Public API (`apps/public-api`):** Hono v4 Worker + `InventoryLockManagerDO` (`https://api-shop.tanhdev.com`)
+- **Admin API (`apps/admin-api`):** Hono v4 Worker + Cloudflare Access Zero Trust RBAC (`https://admin.tanhdev.com/api/*`)
+- **Shared Packages (`packages/`):** `database`, `core-services`, `contract`, `shared-routes`
 
-## Milestones
-| # | Name | Scope | Dependencies | Status |
-|---|------|-------|-------------|--------|
-| M1 | Research & Investigation | Analyze all files in checkout data flow and map type mismatches/bugs | None | DONE |
-| M2 | Fix checkout/page.tsx | Fix broken component structure, duplicate state, infinite recursion, Turnstile, form submit | M1 | DONE |
-| M3 | Fix Inventory Item Shape Mismatch | Align variation_id and id in inventory service, checkout route, and order service | M1 | DONE |
-| M4 | Remove Dead Feature Flag | Strip dead checkout-v2 flag block from checkout.ts | M1 | DONE |
-| M5 | Fix Currency Mismatch in Shipping Display | Fix USD to VNĐ formatting in shipping estimate display and add comments | M1 | DONE |
-| M6 | Build, Lint & Test Verification | Build storefront-ui, lint public-api, test core-services and public-api | M2, M3, M4, M5 | DONE |
-| M7 | Git Commit & Push | Git add, commit with exact message, and push | M6 | DONE |
+## 2. Current Readiness & Active Plans
+- **Release Gate:** `NO-GO` for live production traffic until Wave 0 P0 remediation completes (see [`plan/2026-11-master-remediation-plan.md`](plan/2026-11-master-remediation-plan.md)).
+- **Master Coordination Graph:** [`plan/coordination-plan-2026-11.json`](plan/coordination-plan-2026-11.json)
+- **Agent Discovery Plan:** [`plan/agent-discovery-plan.md`](plan/agent-discovery-plan.md)
+- **Technical & Security Debt Register:** [`plan/debt-register.json`](plan/debt-register.json) (`DEBT-001`..`DEBT-022`)
+- **ADRs & Runbooks:**
+  - [`plan/adr-schema-source-of-truth.md`](plan/adr-schema-source-of-truth.md) (`DEBT-013`)
+  - [`plan/adr-inventory-do-sharding.md`](plan/adr-inventory-do-sharding.md) (`DEBT-012`)
+  - [`plan/runbook-debt-013-schema-baseline.md`](plan/runbook-debt-013-schema-baseline.md)
+  - [`plan/runbook-debt-014-urgency-timestamp-normalization.md`](plan/runbook-debt-014-urgency-timestamp-normalization.md)
 
-## Interface Contracts
-### `CheckoutSchema` ↔ `InventoryService` ↔ `OrderService`
-- Input item shape for `validateAndReserveInventory`: `{ id: string; product_id?: string; variation_id?: string; quantity: number }[]` or aligned mapping.
-- `OrderService.processCheckout` validItems mapping: `{ productId: item.variation_id || item.id }`.
+## 3. Milestones Roadmap
 
-### `storefront-ui` ↔ `public-api`
-- `postCheckout()` in `checkout-api.ts` posts to `/api/checkout` with idempotency key header.
-
-## Code Layout
-- `apps/public-api/src/routes/checkout.ts` — checkout API routes
-- `apps/storefront-ui/src/app/checkout/page.tsx` — Next.js checkout page
-- `apps/storefront-ui/src/components/checkout/` — UI components
-- `apps/storefront-ui/src/hooks/` — custom checkout hooks
-- `apps/storefront-ui/src/store/cartStore.ts` — Zustand cart state
-- `apps/storefront-ui/src/lib/checkout-api.ts` — API client functions
-- `packages/core-services/src/order.service.ts` — OrderService
-- `packages/core-services/src/inventory.service.ts` — InventoryService
-- `packages/core-services/src/payment.service.ts` — PaymentService
-- `packages/core-services/src/promotion.engine.ts` — PromotionEngine
-- `packages/contract/src/` — Zod contracts
+| Wave | Scope | Status |
+| :--- | :--- | :--- |
+| **Legacy Baseline (M1–M7)** | Initial checkout refactor, Laravel-parity promotions/flash-sales/reviews/2FA, Sober Furniture seed (`0c217fb`) | Completed (Baseline) |
+| **Hardening Step 1–4** | Master coordination plan, debt register `DEBT-015`..`DEBT-022`, docs upgrade, Agent Discovery assets & OpenAPI/SEO alignment | In Progress |
+| **Wave 0 (P0 Blockers)** | VND/payment gateway alignment (`BIZ-01`), authenticated checkout & IDOR fix (`BIZ-02`), DO/D1 + COD inventory unification (`BIZ-03`, `CF-01/02`), Referral/RMA exploit closure (`BIZ-04`), CI full-build gate (`OPS-01`) | Blocked on 4 Business Decisions |
+| **Wave 1 (Parity & Ops)** | Province/weight shipping, `PromotionRulesEngine` per-user limits & rollback, Admin RMA UI, `metrics.ts` parity, R2 cache, `CART_RECOVERY_QUEUE` consumer, Staging + Time Travel | Planned |
+| **Wave 2 (Architecture)** | `DEBT-013` schema singularity, `AppDb`/`InventoryEnv` typing (`DEBT-015`), `DEBT-014` normalization, `@opennextjs/cloudflare` migration (`DEBT-022`), full SDK regen | Planned |

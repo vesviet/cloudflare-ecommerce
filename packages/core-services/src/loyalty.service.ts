@@ -90,13 +90,53 @@ export class LoyaltyService {
 
     await this.updateCustomerPoints(db, customer_id, pointsToRefund);
 
+    await drizzleAppendAdjustment(db, customer_id, order_id, pointsToRefund, `Refunded points for cancelled order ${order_id}`);
+  }
+
+  /**
+   * Reverses awarded earned/referral points on cancellation or refund, clamping balance at 0.
+   */
+  static async clawbackPoints(
+    db: any,
+    customerId: string,
+    orderId: string,
+    pointsToClawback: number,
+    reason: string
+  ): Promise<void> {
+    if (pointsToClawback <= 0) return;
+
+    await db.update(localSchema.customers)
+      .set({
+        loyalty_points_balance: sql`MAX(0, COALESCE(loyalty_points_balance, 0) - ${pointsToClawback})`,
+        updated_at: sql`CURRENT_TIMESTAMP`,
+      })
+      .where(eq(localSchema.customers.id, customerId))
+      .run();
+
     await db.insert(localSchema.loyaltyLedgers).values({
       id: crypto.randomUUID(),
-      customer_id,
+      customer_id: customerId,
       transaction_type: 'adjusted',
-      points: pointsToRefund, // Positive to give back
-      order_id,
-      description: `Refunded points for cancelled order ${order_id}`,
+      points: -pointsToClawback,
+      order_id: orderId,
+      description: reason,
     }).run();
   }
+}
+
+async function drizzleAppendAdjustment(
+  db: any,
+  customerId: string,
+  orderId: string,
+  points: number,
+  description: string
+): Promise<void> {
+  await db.insert(localSchema.loyaltyLedgers).values({
+    id: crypto.randomUUID(),
+    customer_id: customerId,
+    transaction_type: 'adjusted',
+    points,
+    order_id: orderId,
+    description,
+  }).run();
 }

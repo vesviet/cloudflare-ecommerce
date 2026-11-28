@@ -35,6 +35,7 @@ export class OrderService {
     shippingLinesJson?: any;
     loyaltyPointsApplied?: number;
     locationId?: string;
+    initialStatus?: 'pending_payment' | 'pending' | 'confirmed';
   }): Promise<{ success: boolean; message?: string }> {
     // I-05 FIX: Phase 0 — Atomic coupon lock BEFORE order creation.
     // Prevents concurrent checkout race where N users all pass validation then all increment uses.
@@ -85,45 +86,6 @@ export class OrderService {
       await LoyaltyService.redeemPoints(drizzleDb, orderData.customerId, orderData.orderId, orderData.loyaltyPointsApplied);
     }
 
-    // Phase 1.6 — referral bonus (Phase 6 LOY-04): one-time +50.000 points to
-    // the referrer when their invitee completes a checkout. Best-effort: a
-    // failure here must never abort the order.
-    if (orderData.customerId) {
-      try {
-        const referee = await drizzleDb.select({
-          referred_by: localSchema.customers.referred_by,
-          referral_awarded: localSchema.customers.referral_awarded,
-        })
-          .from(localSchema.customers)
-          .where(eq(localSchema.customers.id, orderData.customerId))
-          .get();
-
-        const referrerId = referee?.referred_by;
-        if (referrerId && !referee.referral_awarded) {
-          const claimed = await drizzleDb.update(localSchema.customers)
-            .set({ referral_awarded: 1 })
-            .where(and(
-              eq(localSchema.customers.id, orderData.customerId),
-              eq(localSchema.customers.referral_awarded, 0)
-            ))
-            .run();
-          if (((claimed as any)?.meta?.changes ?? 0) > 0) {
-            await LoyaltyService.updateCustomerPoints(drizzleDb, referrerId, 50000);
-            await drizzleDb.insert(localSchema.loyaltyLedgers).values({
-              id: crypto.randomUUID(),
-              customer_id: referrerId,
-              transaction_type: 'referral_bonus',
-              points: 50000,
-              order_id: orderData.orderId,
-              description: 'Referral bonus',
-            });
-          }
-        }
-      } catch (refErr) {
-        console.error('[OrderService] Referral bonus failed (non-blocking):', refErr);
-      }
-    }
-
     // Phase 2: Atomic Inventory Deduction
     const itemsToDeduct = orderData.validItems.map(i => ({
       productId: i.variation_id || i.id || i.productId,
@@ -134,7 +96,7 @@ export class OrderService {
 
     if (!deductionSuccess) {
       // Phase 3 (Rollback): Mark Order as Failed
-      await OrderRepository.updateOrderStatus(drizzleDb, orderData.orderId, 'pending_payment', 'failed');
+      await OrderRepository.updateOrderStatus(drizzleDb, orderData.orderId, orderData.initialStatus || 'pending_payment', 'failed');
       
       // Phase 3.5 (Rollback): Refund Loyalty Points
       if (orderData.loyaltyPointsApplied && orderData.loyaltyPointsApplied > 0 && orderData.customerId) {
@@ -218,6 +180,7 @@ export class OrderService {
       if (ledgerEntry) {
         await LoyaltyService.refundPoints(drizzleDb, ledgerEntry.customer_id, orderId, Math.abs(ledgerEntry.points));
       }
+      await this.clawbackAwardedPoints(drizzleDb, orderId);
 
       if (orderRecord.applied_promotions_json) {
         try {
@@ -311,6 +274,7 @@ export class OrderService {
       if (ledgerEntry) {
         await LoyaltyService.refundPoints(drizzleDb, ledgerEntry.customer_id, orderId, Math.abs(ledgerEntry.points));
       }
+      await this.clawbackAwardedPoints(drizzleDb, orderId);
 
       if (orderRecord.applied_promotions_json) {
         try {
@@ -345,10 +309,86 @@ export class OrderService {
   }
 
   /**
-   * Marks a shipped order as completed after Carrier webhook.
+   * Marks a shipped order as completed after Carrier webhook and awards one-time referral bonus.
    */
   static async completeOrder(drizzleDb: any, orderId: string): Promise<boolean> {
-    return OrderRepository.updateOrderStatus(drizzleDb, orderId, 'shipped', 'completed');
+    const completed = await OrderRepository.updateOrderStatus(drizzleDb, orderId, 'shipped', 'completed');
+    if (!completed) return false;
+
+    try {
+      const order = await drizzleDb.select({ customer_id: localSchema.orders.customer_id })
+        .from(localSchema.orders)
+        .where(eq(localSchema.orders.id, orderId))
+        .get();
+      if (!order?.customer_id) return true;
+
+      const referee = await drizzleDb.select({
+        referred_by: localSchema.customers.referred_by,
+        referral_awarded: localSchema.customers.referral_awarded,
+      })
+        .from(localSchema.customers)
+        .where(eq(localSchema.customers.id, order.customer_id))
+        .get();
+
+      const referrerId = referee?.referred_by;
+      if (referrerId && !referee.referral_awarded) {
+        const claimed = await drizzleDb.update(localSchema.customers)
+          .set({ referral_awarded: 1 })
+          .where(and(
+            eq(localSchema.customers.id, order.customer_id),
+            eq(localSchema.customers.referral_awarded, 0)
+          ))
+          .run();
+        if (((claimed as any)?.meta?.changes ?? 0) > 0) {
+          await LoyaltyService.updateCustomerPoints(drizzleDb, referrerId, 50000);
+          await drizzleDb.insert(localSchema.loyaltyLedgers).values({
+            id: crypto.randomUUID(),
+            customer_id: referrerId,
+            transaction_type: 'referral_bonus',
+            points: 50000,
+            order_id: orderId,
+            description: 'Referral bonus on order completion',
+          }).run();
+        }
+      }
+    } catch (refErr) {
+      console.error('[OrderService] Post-completion referral bonus failed (non-blocking):', refErr);
+    }
+
+    return true;
+  }
+
+  private static async clawbackAwardedPoints(drizzleDb: any, orderId: string): Promise<void> {
+    try {
+      const orderLedgers = await drizzleDb.select()
+        .from(localSchema.loyaltyLedgers)
+        .where(eq(localSchema.loyaltyLedgers.order_id, orderId))
+        .all();
+      if (!Array.isArray(orderLedgers) || orderLedgers.length === 0) return;
+
+      const alreadyClawedBack = orderLedgers.some(
+        (entry: any) => entry?.transaction_type === 'adjusted' && Number(entry?.points) < 0
+      );
+      if (alreadyClawedBack) return;
+
+      for (const entry of orderLedgers) {
+        if (
+          (entry?.transaction_type === 'earned' || entry?.transaction_type === 'referral_bonus') &&
+          Number(entry?.points) > 0 &&
+          entry?.customer_id
+        ) {
+          await LoyaltyService.clawbackPoints(
+            drizzleDb,
+            entry.customer_id,
+            orderId,
+            Number(entry.points),
+            `Clawback ${entry.transaction_type} points for order ${orderId}`
+          );
+        }
+      }
+    } catch (err) {
+      console.error('[OrderService] Point clawback failed (non-blocking):', err);
+    }
   }
 
   static getUpdateCustomerAttributionQueries(

@@ -13,18 +13,23 @@ vi.mock('@ecommerce/core-services', async () => {
     OrderService: {
       getAdvanceOrderStatusQueries: vi.fn().mockReturnValue([]),
       prepareFulfillment: vi.fn().mockResolvedValue({ queries: [], isFullyFulfilled: true }),
-      refundOrderAndRestock: vi.fn().mockResolvedValue(true)
+      refundOrderAndRestock: vi.fn().mockResolvedValue(true),
+      cancelOrderAndRestock: vi.fn().mockResolvedValue(true),
     },
     FulfillmentService: {
       createFulfillment: vi.fn().mockResolvedValue('ship_123'),
       updateStatus: vi.fn().mockResolvedValue(true)
+    },
+    RmaService: {
+      processRMA: vi.fn().mockResolvedValue({ success: true, status: 'refunded' }),
     },
     localSchema: {
       orders: { id: 'orders', status: 'status', payment_intent_id: 'pi' },
       orderItems: { id: 'orderItems', order_id: 'order_id' },
       products: { id: 'products' },
       shipments: { id: 'shipments', label_r2_key: 'label_r2_key' },
-      shipmentItems: { id: 'shipmentItems', order_item_id: 'order_item_id', quantity: 'quantity' }
+      shipmentItems: { id: 'shipmentItems', order_item_id: 'order_item_id', quantity: 'quantity' },
+      landingPageLeads: { order_id: 'order_id' },
     }
   };
 });
@@ -135,5 +140,36 @@ describe('Admin API: Orders Controller', () => {
     const data = await res.json() as any;
     expect(data.success).toBe(true);
     expect(data.data.id).toBe('order_1');
+  });
+
+  it('POST /orders/:id/cancel: invokes cancelOrderAndRestock on cancellable status', async () => {
+    const { OrderService } = await import('@ecommerce/core-services');
+    mockOrder.status = 'confirmed';
+    const res = await orders.request('/orders/order_1/cancel', { method: 'POST' }, mockEnv);
+    expect(res.status).toBe(200);
+    const data = await res.json() as any;
+    expect(data.success).toBe(true);
+    expect(OrderService.cancelOrderAndRestock).toHaveBeenCalledWith(expect.anything(), mockEnv, 'order_1');
+    mockOrder.status = 'processing';
+  });
+
+  it('POST /orders/:id/cancel: rejects shipped orders', async () => {
+    mockOrder.status = 'shipped';
+    const res = await orders.request('/orders/order_1/cancel', { method: 'POST' }, mockEnv);
+    expect(res.status).toBe(400);
+    mockOrder.status = 'processing';
+  });
+
+  it('POST /returns/:id/process: approves requested RMA via RmaService.processRMA', async () => {
+    const { RmaService } = await import('@ecommerce/core-services');
+    const res = await orders.request('/returns/rma_1/process', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'approve' }),
+    }, mockEnv);
+    expect(res.status).toBe(200);
+    const data = await res.json() as any;
+    expect(data).toEqual({ success: true, status: 'refunded' });
+    expect(RmaService.processRMA).toHaveBeenCalledWith(expect.anything(), mockEnv, 'rma_1', 'approve', 'sk_test_mock');
   });
 });

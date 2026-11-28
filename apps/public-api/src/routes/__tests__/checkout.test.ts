@@ -35,6 +35,7 @@ vi.mock('@ecommerce/core-services', () => {
       getCreateOrderQueries: vi.fn().mockReturnValue([]),
       getUpdateCustomerAttributionQueries: vi.fn().mockReturnValue([]),
       processCheckout: vi.fn().mockResolvedValue({ success: true }),
+      cancelOrderAndRestock: vi.fn().mockResolvedValue(true),
     },
     FlashSaleService: {
       getActiveFlashPricing: vi.fn().mockResolvedValue(new Map()),
@@ -46,14 +47,21 @@ vi.mock('@ecommerce/core-services', () => {
 const idemStore = new Map<string, any>()
 const settingsStore = new Map<string, any>([['checkout-v2', { value: 'true', type: 'boolean' }]])
 
+const { mockVerifyJWT } = vi.hoisted(() => ({
+  mockVerifyJWT: vi.fn(),
+}));
+
 vi.mock('@ecommerce/database', () => {
   return {
+    signJWT: vi.fn().mockResolvedValue('signed_order_token'),
+    verifyJWT: mockVerifyJWT,
     schema: {
       products: { id: 'products' },
       inventoryReservations: { id: 'inventoryReservations', order_id: 'order_id' },
       orders: { id: 'orders' },
       orderItems: { id: 'orderItems' },
-      customers: { id: 'customers' },
+      customers: { id: 'customers', id_col: 'id', status: 'status', token_version: 'token_version', deleted_at: 'deleted_at' },
+      customerAddresses: { id: 'customerAddresses', customer_id: 'customer_id' },
       settings: { id: 'settings', key: 'key', value: 'value', type: 'type' },
       checkoutIdempotency: { key: 'key', status: 'status', response_json: 'response_json', expires_at: 'expires_at', order_id: 'order_id' },
       idempotencyKeys: { id: 'id', status: 'status' },
@@ -162,6 +170,7 @@ vi.mock('drizzle-orm', () => ({
 }));
 
 import checkout from '../checkout';
+import { OrderService, PaymentService } from '@ecommerce/core-services';
 
 describe('Checkout API Unit Tests', () => {
   const mockEnv = {
@@ -171,15 +180,17 @@ describe('Checkout API Unit Tests', () => {
       put: vi.fn().mockResolvedValue(null)
     } as any,
     STRIPE_SECRET_KEY: 'sk_test_mock',
+    JWT_SECRET: 'test_secret',
     STOREFRONT_URL: 'http://localhost:3000'
   };
 
-  it('P0: Happy path returns 200 and checkout URL', async () => {
+  it('P0: Happy path with stripe returns 200 and checkout URL', async () => {
     const res = await checkout.request('/', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         email: 'test@example.com',
+        payment_method: 'stripe',
         items: [{ variation_id: '550e8400-e29b-41d4-a716-446655440000', quantity: 2 }]
       })
     }, mockEnv);
@@ -188,7 +199,47 @@ describe('Checkout API Unit Tests', () => {
     const data = await res.json() as any;
     expect(data.success).toBe(true);
     expect(data.order_id).toBeDefined();
+    expect(data.payment_method).toBe('stripe');
     expect(data.checkout_url).toBe('https://checkout.stripe.com/pay/cs_test_123');
+  });
+
+  it('P0: Default COD checkout finalizes synchronously without calling Stripe', async () => {
+    const res = await checkout.request('/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'cod@example.com',
+        items: [{ variation_id: '550e8400-e29b-41d4-a716-446655440000', quantity: 1 }]
+      })
+    }, mockEnv);
+
+    expect(res.status).toBe(200);
+    const data = await res.json() as any;
+    expect(data.success).toBe(true);
+    expect(data.payment_method).toBe('cod');
+    expect(data.order_status).toBe('confirmed');
+    expect(data.checkout_url).toBeUndefined();
+  });
+
+  it('P0: Bank transfer checkout returns pending status and VND reference without calling Stripe', async () => {
+    const res = await checkout.request('/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'bank@example.com',
+        payment_method: 'bank_transfer',
+        items: [{ variation_id: '550e8400-e29b-41d4-a716-446655440000', quantity: 1 }]
+      })
+    }, mockEnv);
+
+    expect(res.status).toBe(200);
+    const data = await res.json() as any;
+    expect(data.success).toBe(true);
+    expect(data.payment_method).toBe('bank_transfer');
+    expect(data.order_status).toBe('pending');
+    expect(data.bank_transfer?.currency).toBe('VND');
+    expect(data.bank_transfer?.reference).toBeTruthy();
+    expect(data.checkout_url).toBeUndefined();
   });
 
   it('P0: Rejects empty cart', async () => {
@@ -220,6 +271,7 @@ describe('Checkout API Unit Tests', () => {
       },
       body: JSON.stringify({
         email: 'test@example.com',
+        payment_method: 'stripe',
         items: [{ variation_id: '550e8400-e29b-41d4-a716-446655440000', quantity: 2 }]
       })
     }, mockEnv);
@@ -237,6 +289,7 @@ describe('Checkout API Unit Tests', () => {
       },
       body: JSON.stringify({
         email: 'test@example.com',
+        payment_method: 'stripe',
         items: [{ variation_id: '550e8400-e29b-41d4-a716-446655440000', quantity: 2 }]
       })
     }, mockEnv);
@@ -273,22 +326,24 @@ describe('Checkout API Unit Tests', () => {
     fetchSpy.mockRestore();
   });
 
-  it('Task 5: GET /shipping-estimate formats shipping_fee_display in VNĐ without $ prefix', async () => {
+  it('GET /shipping-estimate returns 0 VND free shipping across postcodes', async () => {
     const resZone7 = await checkout.request('/shipping-estimate?postcode=700000', { method: 'GET' }, mockEnv);
     expect(resZone7.status).toBe(200);
     const dataZone7 = await resZone7.json() as any;
     expect(dataZone7.success).toBe(true);
-    expect(dataZone7.shipping_fee_cents).toBe(3000);
+    expect(dataZone7.shipping_fee_cents).toBe(0);
     expect(dataZone7.shipping_fee_display).not.toContain('$');
     expect(dataZone7.shipping_fee_display).toContain('₫');
+    expect(dataZone7.zone).toBe('free-shipping');
 
     const resDefault = await checkout.request('/shipping-estimate?postcode=100000', { method: 'GET' }, mockEnv);
     expect(resDefault.status).toBe(200);
     const dataDefault = await resDefault.json() as any;
     expect(dataDefault.success).toBe(true);
-    expect(dataDefault.shipping_fee_cents).toBe(5000);
+    expect(dataDefault.shipping_fee_cents).toBe(0);
     expect(dataDefault.shipping_fee_display).not.toContain('$');
     expect(dataDefault.shipping_fee_display).toContain('₫');
+    expect(dataDefault.zone).toBe('free-shipping');
   });
 
   it('Task 3: POST / accepts items with `id` property as variation identifier', async () => {
@@ -305,5 +360,100 @@ describe('Checkout API Unit Tests', () => {
     const data = await res.json() as any;
     expect(data.success).toBe(true);
     expect(data.order_id).toBeDefined();
+  });
+
+  it('Security: Ignores spoofed customer_id in request body when unauthenticated (IDOR prevention)', async () => {
+    vi.clearAllMocks();
+    const res = await checkout.request('/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customer_id: '99999999-e29b-41d4-a716-446655440000',
+        email: 'attacker@example.com',
+        redeem_points: 50000,
+        items: [{ variation_id: '550e8400-e29b-41d4-a716-446655440000', quantity: 1 }]
+      })
+    }, mockEnv);
+
+    expect(res.status).toBe(200);
+    expect(PaymentService.calculatePricing).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.any(Number),
+      undefined,
+      undefined,
+      0,
+      0,
+      expect.any(Array),
+      undefined
+    );
+    expect(OrderService.processCheckout).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        customerId: undefined,
+        email: 'attacker@example.com',
+      })
+    );
+  });
+
+  it('Auth: Binds customer_id from aura_token cookie, forwards redeem_points and B2B billing fields', async () => {
+    vi.clearAllMocks();
+    mockVerifyJWT.mockResolvedValue({ customer_id: 'cust_1', scope: 'customer', tv: 0 });
+    const res = await checkout.request('/', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: 'aura_token=valid_jwt',
+      },
+      body: JSON.stringify({
+        customer_id: '99999999-e29b-41d4-a716-446655440000',
+        email: 'member@example.com',
+        redeem_points: 10000,
+        is_b2b: true,
+        b2b_company: 'Cong ty TNHH Sober',
+        b2b_vat_id: '0312345678',
+        items: [{ variation_id: '550e8400-e29b-41d4-a716-446655440000', quantity: 1 }]
+      })
+    }, mockEnv);
+
+    expect(res.status).toBe(200);
+    expect(PaymentService.calculatePricing).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.any(Number),
+      'cust_1',
+      undefined,
+      0,
+      10000,
+      expect.any(Array),
+      undefined
+    );
+    expect(OrderService.processCheckout).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        customerId: 'cust_1',
+        shippingAddressJson: undefined,
+        billingAddressJson: {
+          is_b2b: true,
+          company_name: 'Cong ty TNHH Sober',
+          vat_id: '0312345678',
+        },
+      })
+    );
+  });
+
+  it('Security: Fails closed (503) in production when TURNSTILE_SECRET_KEY is missing', async () => {
+    const res = await checkout.request('/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'prod@example.com',
+        items: [{ variation_id: '550e8400-e29b-41d4-a716-446655440000', quantity: 1 }]
+      })
+    }, { ...mockEnv, ENVIRONMENT: 'production', TURNSTILE_SECRET_KEY: undefined } as any);
+
+    expect(res.status).toBe(503);
+    const data = await res.json() as any;
+    expect(data.success).toBe(false);
   });
 });

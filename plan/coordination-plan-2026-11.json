@@ -1,0 +1,182 @@
+{
+  "contract_type": "coordination-plan",
+  "plan_id": "2026-11-28-cloudflare-ecommerce-hardening-and-discovery",
+  "created_at": "2026-11-28T18:25:00+07:00",
+  "feature_ticket_ref": "plan/2026-11-master-remediation-plan.md",
+  "delivery_plan_ref": "plan/2026-11-master-remediation-plan.md",
+  "goal": {
+    "outcome": "Establish an accurate, executable remediation plan and debt register, upgrade core repository documentation, deploy compliant Agent Discovery assets, and align OpenAPI and public-api discovery endpoints with validated gates after every step.",
+    "scope": "cloudflare-ecommerce/plan/, cloudflare-ecommerce/{README.md,CLOUDFLARE_DEPLOYMENT.md,PROJECT.md,AGENTS.md}, cloudflare-ecommerce/apps/storefront-ui/public/, cloudflare-ecommerce/packages/contract/, cloudflare-ecommerce/apps/public-api/",
+    "work_type": "audit",
+    "risk_tier": "critical",
+    "trace_id": "4b7f8c2a-91d4-4e6b-8a3f-2c1e9d5b7f01"
+  },
+  "action_classification": {
+    "routine": [
+      "Author coordination-plan-2026-11.json and 2026-11-master-remediation-plan.md",
+      "Update plan/debt-register.json with DEBT-015 through DEBT-022",
+      "Upgrade README.md, CLOUDFLARE_DEPLOYMENT.md, PROJECT.md, and AGENTS.md",
+      "Author plan/agent-discovery-plan.md and storefront-ui static discovery assets",
+      "Run local contract, core-services, public-api, and admin-api test and lint suites"
+    ],
+    "risky": [
+      "Modify packages/contract/scripts/generate-openapi.ts and regenerate openapi.json",
+      "Add /.well-known/api-catalog and /openapi.json routes and update /robots.txt in apps/public-api/src/routes/seo.ts"
+    ],
+    "irreversible": [
+      "Cloudflare D1 remote schema migrations (wrangler d1 migrations apply --remote)",
+      "Production Workers or Pages deployments (wrangler deploy / pages deploy)",
+      "Git commit, push, tag, or package publish actions",
+      "Destructive data normalization scripts against live D1 (DEBT-014)"
+    ]
+  },
+  "token_budget": {
+    "total_estimated": 65000,
+    "total_actual": null,
+    "budget_alerts": []
+  },
+  "timeout_ms": 600000,
+  "retry_policy": {
+    "max_retries": 2,
+    "initial_interval_ms": 1000,
+    "backoff_factor": 2.0,
+    "max_interval_ms": 10000,
+    "retryable_errors": [
+      "TIMEOUT",
+      "TRANSIENT_IO"
+    ],
+    "jitter": "full"
+  },
+  "phases": [
+    {
+      "phase_id": "phase-1-plan-and-debt",
+      "owner": "agent-coordinator",
+      "objective": "Author coordination-plan-2026-11.json, consolidate 10-role findings into 2026-11-master-remediation-plan.md, and update debt-register.json with DEBT-015 through DEBT-022.",
+      "depends_on": [],
+      "gate_artifact": "coordination-plan.json",
+      "status": "completed",
+      "token_budget_estimated": 12000,
+      "token_budget_actual": null,
+      "confidence_level": "high",
+      "confidence_rationale": "registry_mode: single-agent; all roles verified against core/roles/*.md and all 10-role audit findings grounded directly in inspected repository files."
+    },
+    {
+      "phase_id": "phase-2-docs-upgrade",
+      "owner": "technical-writer",
+      "objective": "Upgrade README.md, CLOUDFLARE_DEPLOYMENT.md, PROJECT.md, and create AGENTS.md to eliminate resource/domain drift and reflect live architecture and invariants.",
+      "depends_on": [
+        "phase-1-plan-and-debt"
+      ],
+      "gate_artifact": "documentation-handoff.json",
+      "status": "completed",
+      "token_budget_estimated": 12000,
+      "token_budget_actual": null,
+      "confidence_level": "high",
+      "confidence_rationale": "registry_mode: single-agent; live wrangler bindings, package names, and scripts verified from workspace files."
+    },
+    {
+      "phase_id": "phase-3-agent-discovery-assets",
+      "owner": "agent-discovery-engineer",
+      "objective": "Author plan/agent-discovery-plan.md and compliant static discovery files in apps/storefront-ui/public/ (auth.md, llms.txt, .well-known/api-catalog, .well-known/agent-card.json, .well-known/ai-catalog.json, _headers).",
+      "depends_on": [
+        "phase-2-docs-upgrade"
+      ],
+      "gate_artifact": "compliance-report.json",
+      "status": "completed",
+      "token_budget_estimated": 12000,
+      "token_budget_actual": null,
+      "confidence_level": "high",
+      "confidence_rationale": "registry_mode: single-agent; RFC 9727, A2A 1.0, and # Auth.md constraints verified against role and skill specifications."
+    },
+    {
+      "phase_id": "phase-4-openapi-and-seo-discovery",
+      "owner": "backend-developer",
+      "objective": "Align packages/contract OpenAPI generator with live endpoints and api-shop.tanhdev.com, add /.well-known/api-catalog, /openapi.json, and Content-Signal robots.txt in public-api, and verify with unit tests.",
+      "depends_on": [
+        "phase-3-agent-discovery-assets"
+      ],
+      "gate_artifact": "implementation-result.json",
+      "status": "completed",
+      "token_budget_estimated": 14000,
+      "token_budget_actual": null,
+      "confidence_level": "high",
+      "confidence_rationale": "registry_mode: single-agent; public-api routes and contract schemas directly verified."
+    },
+    {
+      "phase_id": "phase-5-wave0-business-p0",
+      "owner": "technical-lead",
+      "objective": "Execute Wave 0 P0 remediation (VND payment/currency alignment & free shipping, authenticated checkout & IDOR fix, DO/D1 + COD inventory unification, referral/RMA exploit closure).",
+      "depends_on": [
+        "phase-4-openapi-and-seo-discovery"
+      ],
+      "gate_artifact": "technical-delivery-plan.json",
+      "status": "completed",
+      "token_budget_estimated": 5000,
+      "token_budget_actual": null,
+      "confidence_level": "high",
+      "confidence_rationale": "registry_mode: single-agent; all 5 Wave 0 steps implemented and validated with local typecheck, test, lint, and build checks."
+    },
+    {
+      "phase_id": "phase-6-wave1-commercial-infra",
+      "owner": "cloudflare-engineer",
+      "objective": "Execute Wave 1 commercial parity and edge/CI hardening (full build/typecheck in CI quality-gates, staging env, promotion engine per-user limits & rollback, admin RMA UI, R2 caching, CART_RECOVERY_QUEUE consumer).",
+      "depends_on": [
+        "phase-5-wave0-business-p0"
+      ],
+      "gate_artifact": "edge-deployment-spec.json",
+      "status": "pending",
+      "token_budget_estimated": 5000,
+      "token_budget_actual": null,
+      "confidence_level": "medium",
+      "confidence_rationale": "registry_mode: single-agent; depends on Wave 0 business decisions and CI staging provisioning."
+    },
+    {
+      "phase_id": "phase-7-wave2-schema-and-opennext",
+      "owner": "technical-architect",
+      "objective": "Execute Wave 2 schema unification (DEBT-013), typed AppDb/InventoryEnv (DEBT-015), legacy urgency timestamp normalization (DEBT-014), and storefront migration to @opennextjs/cloudflare (DEBT-022).",
+      "depends_on": [
+        "phase-6-wave1-commercial-infra"
+      ],
+      "gate_artifact": "adr-spec.json",
+      "status": "pending",
+      "token_budget_estimated": 5000,
+      "token_budget_actual": null,
+      "confidence_level": "medium",
+      "confidence_rationale": "registry_mode: single-agent; requires dual-human sign-off before D1 introspection/data migration on production."
+    }
+  ],
+  "execution_state": {
+    "current_phase": "phase-6-wave1-commercial-infra",
+    "completed_phases": [
+      "phase-1-plan-and-debt",
+      "phase-2-docs-upgrade",
+      "phase-3-agent-discovery-assets",
+      "phase-4-openapi-and-seo-discovery",
+      "phase-5-wave0-business-p0"
+    ],
+    "interruption_recovery_point": "phase-5-wave0-business-p0",
+    "last_checkpoint_at": "2026-11-28T19:15:00+07:00",
+    "circuit_breakers": [
+      {
+        "condition": "Any validation gate fails twice on the same step or hits an unresolvable schema/runtime blocker",
+        "triggered": false,
+        "reason": null
+      },
+      {
+        "condition": "Attempt to run irreversible production migration, deploy, or git commit/push without explicit user sign-off",
+        "triggered": false,
+        "reason": null
+      },
+      {
+        "condition": "Dummy domains or secrets detected in documentation or discovery artifacts",
+        "triggered": false,
+        "reason": null
+      }
+    ]
+  },
+  "escalation_contacts": [
+    "technical-lead",
+    "project-manager",
+    "security-engineer"
+  ]
+}

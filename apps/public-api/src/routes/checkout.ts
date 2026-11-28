@@ -1,19 +1,19 @@
 import { Hono } from 'hono'
 import { createDb, schema, signJWT } from '@ecommerce/database'
-import { eq, lt, inArray } from 'drizzle-orm'
+import { and, eq, lt, inArray } from 'drizzle-orm'
 import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
 import { CheckoutSchema, DEFAULT_LOCATION_ID } from '@ecommerce/contract'
 import { InventoryService, PaymentService, OrderService, FlashSaleService } from '@ecommerce/core-services'
-import { rateLimit, clientIp, type RateLimiter } from '@ecommerce/shared-routes'
+import { rateLimit, clientIp, resolveOptionalCustomer, type RateLimiter } from '@ecommerce/shared-routes'
 import { verifyTurnstile } from '../utils/turnstile'
-
-
+import { getSetting } from '../utils/settingsCache'
 
 type Bindings = {
   DB: D1Database
   CACHE_KV: KVNamespace
-  STRIPE_SECRET_KEY: string
+  INVENTORY_DO?: DurableObjectNamespace
+  STRIPE_SECRET_KEY?: string
   STOREFRONT_URL: string
   TURNSTILE_SECRET_KEY?: string
   JWT_SECRET?: string
@@ -21,27 +21,18 @@ type Bindings = {
   CHECKOUT_RATE_LIMITER?: RateLimiter
 }
 
-// Shipping fee tiers in VNĐ — server is the single source of truth.
-// Zone 7xx postcodes (e.g. Ho Chi Minh City) get discounted rate.
-const SHIPPING_ZONE_7_CENTS = 3000  // 3,000 VNĐ (discounted rate for Zone 7 postcodes)
-const SHIPPING_DEFAULT_CENTS = 5000 // 5,000 VNĐ (standard default shipping rate)
-const FLAT_SHIPPING_FEE_CENTS = 999 // legacy Stripe path — kept for backwards-compat
+// Storefront policy: uniform free shipping (0 VND).
+const FREE_SHIPPING_FEE_VND = 0
 
 const checkout = new Hono<{ Bindings: Bindings }>()
 
-// ─────────────────────────────────────────────────────────────────────────────
 // GET /api/checkout/shipping-estimate?postcode=<code>
-// Returns the authoritative shipping fee for a given postcode.
-// Client MUST use this value — never hardcode shipping on the frontend.
-// ─────────────────────────────────────────────────────────────────────────────
 checkout.get('/shipping-estimate', (c) => {
-  const postcode = (c.req.query('postcode') || '').trim()
-  const feeCents = postcode.startsWith('7') ? SHIPPING_ZONE_7_CENTS : SHIPPING_DEFAULT_CENTS
   return c.json({
     success: true,
-    shipping_fee_cents: feeCents,
-    shipping_fee_display: `${feeCents.toLocaleString('vi-VN')} ₫`,
-    zone: postcode.startsWith('7') ? 'zone-7' : 'default',
+    shipping_fee_cents: FREE_SHIPPING_FEE_VND,
+    shipping_fee_display: `${FREE_SHIPPING_FEE_VND.toLocaleString('vi-VN')} ₫`,
+    zone: 'free-shipping',
   })
 })
 
@@ -98,8 +89,8 @@ const limitCheckout = rateLimit({
   binding: 'CHECKOUT_RATE_LIMITER',
   scope: 'checkout-create',
   key: (c) => {
-    const body = c.req.valid('json' as never) as { customer_id?: string; email?: string } | undefined
-    return body?.customer_id || body?.email || clientIp(c)
+    const body = c.req.valid('json' as never) as { email?: string } | undefined
+    return body?.email || clientIp(c)
   },
   message: 'Too many checkout attempts. Please wait a moment and try again.',
 })
@@ -108,18 +99,36 @@ checkout.post('/', zValidator('json', CheckoutSchema), limitCheckout, async (c) 
   try {
     const body = c.req.valid('json')
     const {
-      items, affiliate_id, address, shipping_address_json, billing_address_json,
-      customer_id, email, utm_source, utm_medium, utm_campaign,
-      accepts_marketing, coupon_code, location_id, turnstileToken
+      items, affiliate_id, address, guest_address, selected_address_id,
+      shipping_address_json, billing_address_json,
+      email, utm_source, utm_medium, utm_campaign,
+      accepts_marketing, coupon_code, location_id, turnstileToken,
+      payment_method = 'cod', redeem_points, b2b_company, b2b_vat_id,
     } = body
     const locationId = location_id || DEFAULT_LOCATION_ID;
 
     // Server-side Turnstile verification (parity with landing-page leads):
     // any token value a client can send is a value an attacker can send.
-    const turnstile = await verifyTurnstile(c.env.TURNSTILE_SECRET_KEY, turnstileToken)
+    const turnstile = await verifyTurnstile(c.env.TURNSTILE_SECRET_KEY, turnstileToken, {
+      environment: c.env.ENVIRONMENT,
+      remoteIp: c.req.header('CF-Connecting-IP'),
+    })
     if (!turnstile.ok) {
       return c.json({ success: false, error: turnstile.message }, turnstile.status)
     }
+
+    // Derive customer identity exclusively from the signed cookie, never from body.customer_id.
+    const customerSession = await resolveOptionalCustomer(c)
+    if (
+      customerSession.status === 'unauthorized' ||
+      customerSession.status === 'forbidden' ||
+      customerSession.status === 'error'
+    ) {
+      return c.json({ success: false, error: customerSession.error }, customerSession.httpStatus)
+    }
+    const authenticatedCustomerId = customerSession.status === 'authenticated'
+      ? customerSession.customerId
+      : undefined
 
     const db = createDb(c.env.DB)
 
@@ -186,26 +195,27 @@ checkout.post('/', zValidator('json', CheckoutSchema), limitCheckout, async (c) 
       return c.json({ success: false, error: 'Cart is empty' }, 400)
     }
 
-    if (!customer_id && (!email || !email.includes('@'))) {
+    let stripeCustomerId: string | undefined
+    let customer: any = null
+    if (authenticatedCustomerId) {
+      customer = await db.select()
+        .from(schema.customers)
+        .where(eq(schema.customers.id, authenticatedCustomerId))
+        .get()
+      if (customer) stripeCustomerId = customer.stripe_customer_id ?? undefined
+    }
+
+    const effectiveEmail = email || customer?.email
+    if (!authenticatedCustomerId && (!effectiveEmail || !effectiveEmail.includes('@'))) {
       if (idempotencyKey) {
         await db.delete(schema.checkoutIdempotency).where(eq(schema.checkoutIdempotency.key, idempotencyKey))
       }
       return c.json({ success: false, error: 'A valid email address is required for guest checkout' }, 400)
     }
 
-    let baseShippingCents = FLAT_SHIPPING_FEE_CENTS
-    if (address?.zipcode) {
-      const cacheKey = `ship_${address.zipcode}`
-      const cachedRate = await c.env.CACHE_KV.get(cacheKey)
-      if (cachedRate) {
-        baseShippingCents = parseInt(cachedRate, 10)
-      } else {
-        await c.env.CACHE_KV.put(cacheKey, baseShippingCents.toString(), { expirationTtl: 600 })
-      }
-    }
+    const effectiveRedeemPoints = authenticatedCustomerId && redeem_points ? redeem_points : 0
+    const baseShippingCents = FREE_SHIPPING_FEE_VND
 
-    // We no longer soft-lock. We still use validateAndReserveInventory to validate prices and compute subTotal.
-    // The name `validateAndReserveInventory` might be old, but we will ignore the soft-lock part since we don't execute those queries anymore.
     let validItems: any[] = [];
     let subTotal = 0;
     let discountAmount = 0;
@@ -213,8 +223,9 @@ checkout.post('/', zValidator('json', CheckoutSchema), limitCheckout, async (c) 
     let shippingFeeCents = baseShippingCents;
     let taxAmountCents = 0;
     let totalAmountCents = 0;
+    let loyaltyPointsApplied = 0;
     let appliedRules: any[] = [];
-    let flashLocks: Array<{ itemId: string; quantity: number }> = [];
+    const flashLocks: Array<{ itemId: string; quantity: number }> = [];
 
     try {
       const normalizedItems = (items || []).map((item: any) => ({
@@ -226,8 +237,7 @@ checkout.post('/', zValidator('json', CheckoutSchema), limitCheckout, async (c) 
       validItems = invRes.validItems;
       subTotal = invRes.subTotal;
 
-      // Phase 2B: flash-sale pricing replaces list price and is isolated from
-      // promotion-rule stacking (Laravel ADR). Quota locks happen in Phase 0.6.
+      // Flash-sale pricing replaces list price and is isolated from promotion rules.
       const flashProductIds = validItems.map((i: any) => i.variation_id || i.id || i.productId);
       const flashMap = await FlashSaleService.getActiveFlashPricing(db, flashProductIds);
       const excludeProductIds: string[] = [];
@@ -254,8 +264,8 @@ checkout.post('/', zValidator('json', CheckoutSchema), limitCheckout, async (c) 
       }
 
       const pricingRes = await PaymentService.calculatePricing(
-        db, subTotal, customer_id, coupon_code, baseShippingCents,
-        undefined,
+        db, subTotal, authenticatedCustomerId, coupon_code, baseShippingCents,
+        effectiveRedeemPoints,
         validItems.map((i: any) => ({
           product_id: i.variation_id || i.id || i.productId,
           quantity: i.quantity,
@@ -268,6 +278,7 @@ checkout.post('/', zValidator('json', CheckoutSchema), limitCheckout, async (c) 
       shippingFeeCents = pricingRes.shippingFeeCents;
       taxAmountCents = pricingRes.taxAmountCents;
       totalAmountCents = pricingRes.totalAmountCents;
+      loyaltyPointsApplied = pricingRes.loyaltyPointsApplied || 0;
       appliedRules = (pricingRes as any).appliedRules || [];
     } catch (valErr: any) {
       console.error(`[Checkout] Validation/Pricing failed:`, valErr.message);
@@ -276,14 +287,26 @@ checkout.post('/', zValidator('json', CheckoutSchema), limitCheckout, async (c) 
       }
       return c.json({ success: false, error: valErr.message || 'Inventory allocation failed.' }, 400);
     }
-    
-    let stripeCustomerId: string | undefined
-    let customer: any = null;
-    
-    if (customer_id) {
-      customer = await db.select().from(schema.customers).where(eq(schema.customers.id, customer_id)).get()
-      if (customer) stripeCustomerId = customer.stripe_customer_id ?? undefined
+
+    let resolvedShippingAddress = shipping_address_json || guest_address || address
+    if (!resolvedShippingAddress && authenticatedCustomerId && selected_address_id && schema.customerAddresses) {
+      const savedAddress = await db.select()
+        .from(schema.customerAddresses)
+        .where(and(
+          eq(schema.customerAddresses.id, selected_address_id),
+          eq(schema.customerAddresses.customer_id, authenticatedCustomerId)
+        ))
+        .get()
+      if (savedAddress) {
+        resolvedShippingAddress = savedAddress
+      }
     }
+
+    const resolvedBillingAddress = billing_address_json || (
+      (b2b_company || b2b_vat_id)
+        ? { is_b2b: true, company_name: b2b_company || null, vat_id: b2b_vat_id || null }
+        : undefined
+    )
 
     let orderId = crypto.randomUUID()
     if (idempotencyKey) {
@@ -297,33 +320,46 @@ checkout.post('/', zValidator('json', CheckoutSchema), limitCheckout, async (c) 
       orderId = claimedRecord.order_id
     }
 
-    const attributionQueries = OrderService.getUpdateCustomerAttributionQueries(
-      db, customer, customer_id as string, utm_source, utm_medium, utm_campaign, affiliate_id, accepts_marketing
-    );
+    const attributionQueries = authenticatedCustomerId
+      ? OrderService.getUpdateCustomerAttributionQueries(
+          db, customer, authenticatedCustomerId, utm_source, utm_medium, utm_campaign, affiliate_id, accepts_marketing
+        )
+      : [];
     if (attributionQueries.length > 0) {
       await db.batch(attributionQueries as any);
     }
 
+    let initialStatus: 'pending_payment' | 'pending' | 'confirmed' = 'pending_payment';
+    if (payment_method === 'cod') {
+      const isCodEnabled = await getSetting(db, 'enable-cod-orders', true);
+      initialStatus = isCodEnabled ? 'confirmed' : 'pending';
+    } else if (payment_method === 'bank_transfer') {
+      initialStatus = 'pending';
+    }
+
     // Process Checkout via Two-Phase Commit Orchestrator
     try {
-      await OrderService.processCheckout(db, c.env.DB, {
+      await OrderService.processCheckout(db, c.env, {
         orderId,
-        customerId: customer_id,
-        email,
+        customerId: authenticatedCustomerId,
+        email: effectiveEmail,
         totalAmount: totalAmountCents,
         shippingFeeCents,
         affiliateId: affiliate_id,
         utmSource: utm_source,
         utmMedium: utm_medium,
         utmCampaign: utm_campaign,
-        shippingAddressJson: shipping_address_json || address,
-        billingAddressJson: billing_address_json,
+        shippingAddressJson: resolvedShippingAddress,
+        billingAddressJson: resolvedBillingAddress,
+        shippingLinesJson: [{ method: 'free_shipping', amount: shippingFeeCents, payment_method }],
         validItems,
         discountAmount,
         appliedCouponId,
         appliedRules,
         flashLocks,
-        locationId
+        loyaltyPointsApplied,
+        locationId,
+        initialStatus,
       });
     } catch (orderErr: any) {
       console.error(`[Checkout] Order creation/inventory failed for ${orderId}:`, orderErr.message);
@@ -333,7 +369,54 @@ checkout.post('/', zValidator('json', CheckoutSchema), limitCheckout, async (c) 
       return c.json({ success: false, error: orderErr.message || 'Inventory allocation failed.' }, 400);
     }
 
-    // Inventory is successfully locked. Create Stripe Session.
+    // Signed receipt token so /checkout/success renders order details without exposing IDs.
+    let orderToken: string | undefined
+    if (c.env.JWT_SECRET) {
+      try {
+        orderToken = await signJWT({ scope: 'order-receipt', order_id: orderId }, c.env.JWT_SECRET)
+      } catch (tokErr) {
+        console.error('[Checkout] Failed to sign order receipt token:', tokErr)
+      }
+    }
+
+    // Domestic VND paths (COD & Bank Transfer) finalize synchronously without Stripe.
+    if (payment_method === 'cod' || payment_method === 'bank_transfer') {
+      const responsePayload: Record<string, unknown> = {
+        success: true,
+        order_id: orderId,
+        payment_method,
+        order_status: initialStatus,
+      }
+      if (orderToken) responsePayload.order_token = orderToken
+      if (payment_method === 'bank_transfer') {
+        responsePayload.bank_transfer = {
+          amount: totalAmountCents,
+          currency: 'VND',
+          reference: orderId.replace(/-/g, '').slice(0, 8).toUpperCase(),
+        }
+      }
+
+      if (idempotencyKey) {
+        await db.update(schema.checkoutIdempotency)
+          .set({
+            status: 'completed',
+            response_json: JSON.stringify(responsePayload),
+          })
+          .where(eq(schema.checkoutIdempotency.key, idempotencyKey))
+      }
+
+      return c.json(responsePayload)
+    }
+
+    if (!c.env.STRIPE_SECRET_KEY) {
+      await OrderService.cancelOrderAndRestock(db, c.env, orderId);
+      if (idempotencyKey) {
+        await db.delete(schema.checkoutIdempotency).where(eq(schema.checkoutIdempotency.key, idempotencyKey))
+      }
+      return c.json({ success: false, error: 'Stripe payment gateway is not configured' }, 503)
+    }
+
+    // Inventory is locked. Create Stripe VND Session.
     try {
       const session = await PaymentService.createStripeSession(
         c.env.STRIPE_SECRET_KEY,
@@ -344,7 +427,7 @@ checkout.post('/', zValidator('json', CheckoutSchema), limitCheckout, async (c) 
         discountAmount,
         shippingFeeCents,
         taxAmountCents || 0,
-        email,
+        effectiveEmail,
         stripeCustomerId,
         {
           affiliate_id: affiliate_id || '',
@@ -359,18 +442,12 @@ checkout.post('/', zValidator('json', CheckoutSchema), limitCheckout, async (c) 
         .set({ session_id: session.id })
         .where(eq(schema.orders.id, orderId))
 
-      // T1.4: signed receipt token so the success page can render an order
-      // summary without exposing order ids to enumeration (7d expiry via signJWT).
-      let orderToken: string | undefined
-      if (c.env.JWT_SECRET) {
-        try {
-          orderToken = await signJWT({ scope: 'order-receipt', order_id: orderId }, c.env.JWT_SECRET)
-        } catch (tokErr) {
-          console.error('[Checkout] Failed to sign order receipt token:', tokErr)
-        }
+      const responsePayload: Record<string, unknown> = {
+        success: true,
+        order_id: orderId,
+        payment_method: 'stripe',
+        checkout_url: session.url,
       }
-
-      const responsePayload: Record<string, unknown> = { success: true, order_id: orderId, checkout_url: session.url }
       if (orderToken) responsePayload.order_token = orderToken
 
       if (idempotencyKey) {
@@ -385,10 +462,8 @@ checkout.post('/', zValidator('json', CheckoutSchema), limitCheckout, async (c) 
       return c.json(responsePayload)
     } catch (stripeErr: any) {
       console.error(`[Checkout] Stripe session creation failed for order ${orderId}:`, stripeErr.message)
-      
-      // If Stripe fails, we must rollback the order and inventory
-      // We can use the orchestrator's cancellation method
-      c.executionCtx.waitUntil(OrderService.cancelOrderAndRestock(db, c.env.DB, orderId));
+
+      c.executionCtx.waitUntil(OrderService.cancelOrderAndRestock(db, c.env, orderId));
 
       if (idempotencyKey) {
         await db.delete(schema.checkoutIdempotency).where(eq(schema.checkoutIdempotency.key, idempotencyKey))

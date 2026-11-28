@@ -265,5 +265,75 @@ describe('OrderService.completeOrder', () => {
       mockDb, 'ord-invalid', 'shipped', 'completed'
     );
   });
+
+  it('TC-OSC-52: awards +50,000 referral bonus upon order completion (never at checkout)', async () => {
+    (OrderRepository.updateOrderStatus as any).mockResolvedValue(true);
+    const { mockDb } = makeCouponDb(1);
+    const insertedLedgers: any[] = [];
+
+    mockDb.get = vi.fn()
+      .mockResolvedValueOnce({ customer_id: 'cust_invitee' })
+      .mockResolvedValueOnce({ referred_by: 'cust_referrer', referral_awarded: 0 });
+    mockDb.insert = vi.fn(() => ({
+      values: vi.fn((vals: any) => {
+        insertedLedgers.push(vals);
+        return { run: vi.fn().mockResolvedValue({ meta: { changes: 1 } }) };
+      }),
+    }));
+
+    const success = await OrderService.completeOrder(mockDb, 'ord-completed');
+    expect(success).toBe(true);
+    expect(insertedLedgers).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          customer_id: 'cust_referrer',
+          transaction_type: 'referral_bonus',
+          points: 50000,
+          order_id: 'ord-completed',
+        }),
+      ])
+    );
+  });
+
+  it('TC-OSC-53: processCheckout does not award referral bonus prematurely and refundOrderAndRestock claws back points', async () => {
+    const { mockDb } = makeCouponDb(1);
+    (InventoryRepository.deductStock as any).mockResolvedValue(true);
+    const insertedLedgers: any[] = [];
+
+    mockDb.insert = vi.fn(() => ({
+      values: vi.fn((vals: any) => {
+        insertedLedgers.push(vals);
+        return { run: vi.fn().mockResolvedValue({ meta: { changes: 1 } }) };
+      }),
+    }));
+
+    await OrderService.processCheckout(mockDb, mockDb, {
+      ...BASE_ORDER,
+      customerId: 'cust_invitee',
+    });
+    expect(insertedLedgers.some((l) => l.transaction_type === 'referral_bonus')).toBe(false);
+
+    // Now test clawback on refund
+    (OrderRepository.updateOrderStatus as any).mockResolvedValue(true);
+    (OrderRepository.getOrderItems as any).mockResolvedValue([{ product_id: 'prod-1', quantity: 1 }]);
+    mockDb.get = vi.fn()
+      .mockResolvedValueOnce({ status: 'completed', location_id: 'loc-1' })
+      .mockResolvedValueOnce(null); // no redeemed entry
+    mockDb.all = vi.fn()
+      .mockResolvedValueOnce([]) // FlashSaleService.releaseQuotaForOrder
+      .mockResolvedValueOnce([
+        { customer_id: 'cust_referrer', transaction_type: 'referral_bonus', points: 50000 },
+        { customer_id: 'cust_invitee', transaction_type: 'earned', points: 1000 },
+      ]);
+
+    const refunded = await OrderService.refundOrderAndRestock(mockDb, mockDb, 'ord-1', 'completed');
+    expect(refunded).toBe(true);
+    expect(insertedLedgers).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ customer_id: 'cust_referrer', transaction_type: 'adjusted', points: -50000 }),
+        expect.objectContaining({ customer_id: 'cust_invitee', transaction_type: 'adjusted', points: -1000 }),
+      ])
+    );
+  });
 });
 

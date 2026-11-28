@@ -336,6 +336,9 @@ customerApp.use('/customer/*', async (c, next) => {
 
   try {
     const payload = await verifyJWT(token, c.env.JWT_SECRET);
+    if (!payload?.customer_id || (payload.scope && payload.scope !== 'customer')) {
+      return c.json({ success: false, error: 'Unauthorized: Invalid token' }, 401);
+    }
     c.set('jwtPayload', payload);
     
     // Check status in DB to block suspended users and enforce token_version
@@ -911,7 +914,7 @@ customerApp.get('/customer/privacy/export', async (c) => {
     const orders = await db.select().from(schema.orders).where(eq(schema.orders.customer_id, customerId)).all();
     const orderIds = orders.map((o: any) => o.id);
     const items = orderIds.length > 0
-      ? await db.select().from(schema.orderItems).where(inArrayD1(schema.orderItems.order_id, orderIds)).all()
+      ? await db.select().from(schema.orderItems).where(inArray(schema.orderItems.order_id, orderIds)).all()
       : [];
     const addresses = await db.select().from(schema.customerAddresses).where(eq(schema.customerAddresses.customer_id, customerId)).all();
     const ledgers = await db.select().from((schema as any).loyaltyLedgers).where(eq((schema as any).loyaltyLedgers.customer_id, customerId)).all();

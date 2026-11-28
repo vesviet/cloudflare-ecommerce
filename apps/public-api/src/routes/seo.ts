@@ -1,23 +1,33 @@
 import { Hono } from 'hono';
 import { createDb } from '@ecommerce/database';
+import { openApiDocument } from '@ecommerce/contract';
 import { sql } from 'drizzle-orm';
 
 type Bindings = {
   DB: D1Database;
   CACHE_KV: KVNamespace;
   STOREFRONT_URL?: string;
+  API_BASE_URL?: string;
 };
 
 /**
- * Phase 4a (SEO-01..04): sitemap index + child sitemaps, robots.txt and the
- * blog RSS feed — Laravel FeedService parity. Every document is KV-cached for
- * one hour; production should proxy these paths from the storefront domain so
- * search engines see them same-origin.
+ * Phase 4a (SEO-01..04): sitemap index + child sitemaps, robots.txt, blog RSS,
+ * and RFC 9727 / OpenAPI discovery endpoints.
  */
 
 const CACHE_TTL = 3600;
+const DISCOVERY_CACHE_CONTROL = 'public, max-age=300';
 
 const app = new Hono<{ Bindings: Bindings }>();
+
+function weakEtag(payload: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < payload.length; i++) {
+    hash ^= payload.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `W/"${(hash >>> 0).toString(16)}"`;
+}
 
 function xmlEscape(value: string): string {
   return value
@@ -46,9 +56,63 @@ async function cachedOr(c: any, key: string, producer: () => Promise<{ body: str
 }
 
 app.get('/robots.txt', (c) => {
-  const base = c.env.STOREFRONT_URL || 'http://localhost:3000';
-  const body = `User-agent: *\nAllow: /\nDisallow: /checkout\nDisallow: /my-account\nDisallow: /dashboard\n\nSitemap: ${base}/sitemap.xml\n`;
+  const base = c.env.STOREFRONT_URL || 'https://aura-shop.tanhdev.com';
+  const body = `User-agent: *\nContent-Signal: ai-train=no, search=yes, ai-input=yes\nAllow: /\nDisallow: /checkout\nDisallow: /my-account\nDisallow: /dashboard\n\nSitemap: ${base}/sitemap.xml\n`;
   return new Response(body, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+});
+
+app.get('/.well-known/api-catalog', (c) => {
+  const apiBase = (c.env.API_BASE_URL || 'https://api-shop.tanhdev.com').replace(/\/$/, '');
+  const storefrontBase = (c.env.STOREFRONT_URL || 'https://aura-shop.tanhdev.com').replace(/\/$/, '');
+  const body = JSON.stringify(
+    {
+      linkset: [
+        {
+          anchor: apiBase,
+          'service-meta': [
+            {
+              href: `${apiBase}/openapi.json`,
+              type: 'application/openapi+json',
+            },
+          ],
+          'service-doc': [
+            {
+              href: `${storefrontBase}/llms.txt`,
+              type: 'text/markdown',
+            },
+          ],
+          status: [
+            {
+              href: `${apiBase}/`,
+              type: 'text/plain',
+            },
+          ],
+        },
+      ],
+    },
+    null,
+    2
+  );
+  return new Response(body, {
+    headers: {
+      'Content-Type': 'application/linkset+json; charset=utf-8',
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': DISCOVERY_CACHE_CONTROL,
+      ETag: weakEtag(body),
+    },
+  });
+});
+
+app.get('/openapi.json', () => {
+  const body = JSON.stringify(openApiDocument, null, 2);
+  return new Response(body, {
+    headers: {
+      'Content-Type': 'application/openapi+json; charset=utf-8',
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': DISCOVERY_CACHE_CONTROL,
+      ETag: weakEtag(body),
+    },
+  });
 });
 
 app.get('/sitemap.xml', (c) => cachedOr(c, 'seo:sitemap-index', async () => {

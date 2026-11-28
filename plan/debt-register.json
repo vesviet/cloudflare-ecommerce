@@ -174,8 +174,100 @@
       "repayment_plan": "Normalise existing rows to ISO strings with a one-off script, then remove the multi-format parsing branches in the storefront. The data write is irreversible and needs explicit approval plus a verified backup before it runs.",
       "progress": "Write path already fixed: admin-api landing-pages.ts normalises input via toIsoStringOrNull(), so new rows are ISO. Remaining: the one-off normalisation of legacy epoch rows, then storefront parsing-branch cleanup.",
       "blocked_on": "The normalisation is an irreversible prod data write; per the repayment plan it needs explicit approval + a verified D1 backup and must NOT be an auto-applied migration. Gated maintainer steps (backup, dry-run, convert, verify, then code cleanup) documented in plan/runbook-debt-014-urgency-timestamp-normalization.md. The tolerant parsing branches are intentionally retained until the data is normalised."
+    },
+    {
+      "id": "DEBT-015",
+      "type": "Technical",
+      "severity": "P0",
+      "title": "Pervasive any type erasure across packages/core-services",
+      "description": "Core domain services (OrderService, InventoryService, CartService, CatalogService) accept drizzleDb: any, rawD1Db: any, env: any, and validItems: any[]. This defeats TypeScript checks and hid binding mismatches (passing c.env.DB instead of c.env into InventoryRepository) and missing schema columns (CartService writing last_active_at via database/schema.ts).",
+      "status": "New",
+      "identified_at": "2026-11-28T18:25:00+07:00",
+      "owner": "Technical Lead",
+      "repayment_plan": "Export AppDb from @ecommerce/database and InventoryEnv from @ecommerce/core-services, replace any parameters in all core services and API route boundaries, and enforce @typescript-eslint/no-explicit-any as an error in core-services."
+    },
+    {
+      "id": "DEBT-016",
+      "type": "Security",
+      "severity": "P0",
+      "title": "requireCustomer omits token_version, account status, and JWT scope validation",
+      "description": "packages/shared-routes/src/customer-auth.ts verifies the HS256 JWT signature and reads customer_id without checking customers.token_version, customers.status, or a strict token scope claim. Meanwhile, POST /api/checkout trusts an unauthenticated customer_id field in the request body.",
+      "status": "Resolved",
+      "identified_at": "2026-11-28T18:25:00+07:00",
+      "owner": "Security Engineer",
+      "repayment_plan": "Embed explicit typ/scope claims in signJWT, validate scope and token_version/status in requireCustomer, and bind POST /api/checkout customer_id strictly from verified session middleware.",
+      "resolved_at": "2026-11-28T19:15:00+07:00",
+      "resolution_evidence": "Implemented resolveOptionalCustomer and hardened requireCustomer in packages/shared-routes/src/customer-auth.ts (scope, active status, token_version DB enforcement) plus scope guard in customer.ts; updated POST /api/checkout to ignore body.customer_id and derive identity strictly from aura_token. Verified via auth-middlewares.test.ts and checkout.test.ts."
+    },
+    {
+      "id": "DEBT-017",
+      "type": "Intent",
+      "severity": "P0",
+      "title": "Pricing source split-brain between CatalogService and Checkout InventoryService",
+      "description": "CatalogService resolves display prices using Flash Sale -> Catalog Promotion Rule -> pl_sale -> pl_base, whereas InventoryService.validateAndReserveInventory only queries price_list_id = 'pl_base' and validate-prices / cart/recover omit price_list_id filtering entirely.",
+      "status": "New",
+      "identified_at": "2026-11-28T18:25:00+07:00",
+      "owner": "Technical Architect",
+      "repayment_plan": "Extract a single PriceResolutionService used identically by CatalogService, validate-prices, cart/recover, checkout, and landing-pages, and introduce a PaymentGatewayPort abstraction for VND/USD currency safety."
+    },
+    {
+      "id": "DEBT-018",
+      "type": "Performance",
+      "severity": "P1",
+      "title": "WishlistService smuggles JSON into customers.metafields_json with 4N+1 D1 queries",
+      "description": "Despite the relational wishlists table existing in schema.ts, WishlistService reads/writes an array inside customers.metafields_json (risking lost concurrent updates) and executes 4 sequential D1 queries per wishlist item in getWishlist.",
+      "status": "In Progress",
+      "identified_at": "2026-11-28T18:25:00+07:00",
+      "owner": "Backend Developer",
+      "repayment_plan": "Migrate WishlistService CRUD to the wishlists table with a unique (customer_id, product_id) index and batch product/price/stock/asset reads via inArray() to reduce queries from 4N+1 to O(1).",
+      "progress": "Batched inArray() reads and soft-delete filtering completed in WishlistService.getWishlist (reduced 4N+1 to 5 queries, verified in wishlist.service.test.ts). Remaining: migrate storage from customers.metafields_json to relational wishlists table in Wave 2."
+    },
+    {
+      "id": "DEBT-019",
+      "type": "Security",
+      "severity": "P1",
+      "title": "admin-api auditMiddleware hardcodes promotion domain and silently skips other routes",
+      "description": "apps/admin-api/src/middleware/audit.ts hardcodes entity_type: 'promotion' and reads c.get('auditLogData').coupon_id. Other routes such as reviews.ts and promotions.ts mount the middleware without populating auditLogData, resulting in zero audit log entries for review moderation, promotion rules, flash sales, orders, and product edits.",
+      "status": "New",
+      "identified_at": "2026-11-28T18:25:00+07:00",
+      "owner": "Security Engineer",
+      "repayment_plan": "Generalize auditMiddleware to accept entityType and capture admin_id, HTTP method, path, entity_id, IP, and payload diff across all admin-api mutation routes."
+    },
+    {
+      "id": "DEBT-020",
+      "type": "Security",
+      "severity": "P1",
+      "title": "PBKDF2 100k iterations hardcoded without versioned hash format",
+      "description": "packages/database/src/auth.ts stores password hashes as saltBase64:hashBase64 with a hardcoded 100,000 PBKDF2-SHA256 iterations, below current OWASP recommendations and lacking an algorithm/cost prefix for transparent re-hashing on login.",
+      "status": "New",
+      "identified_at": "2026-11-28T18:25:00+07:00",
+      "owner": "Security Engineer",
+      "repayment_plan": "Support versioned hash strings (pbkdf2$sha256$<iterations>$<salt>$<hash>), raise new hashes to >= 600,000 iterations (within Worker CPU budget), and upgrade legacy 100k hashes lazily upon successful login."
+    },
+    {
+      "id": "DEBT-021",
+      "type": "Technical",
+      "severity": "P0",
+      "title": "CI quality-gates job skips workspace build and app typecheck before prod deploy",
+      "description": ".github/workflows/deploy.yml quality-gates runs ESLint, core-services typecheck, and Vitest, but skips tsc --noEmit and build checks for storefront-ui, admin-api, public-api, and admin-ui. Failed UI builds can leave production D1 migrations and Workers ahead of broken Pages deployments.",
+      "status": "In Progress",
+      "identified_at": "2026-11-28T18:25:00+07:00",
+      "owner": "DevOps Engineer",
+      "repayment_plan": "Add full workspace build and typecheck to quality-gates, introduce [env.staging] with smoke tests, add D1 Time Travel pre-migration checkpoints, and pin SHA/artifact upload for SBOM.",
+      "progress": "Added @ecommerce/contract typecheck, public-api tsc --noEmit, storefront-ui tsc --noEmit, and admin-ui Vite build to quality-gates in .github/workflows/deploy.yml. Remaining: add admin-api tsc after DEBT-013 schema unification, [env.staging], D1 Time Travel backup, and SBOM artifact upload."
+    },
+    {
+      "id": "DEBT-022",
+      "type": "Technical",
+      "severity": "P1",
+      "title": "storefront-ui depends on deprecated @cloudflare/next-on-pages with symlink hack",
+      "description": "apps/storefront-ui (Next.js 16.2.11) uses deprecated @cloudflare/next-on-pages with a POSIX symlink workaround in build:pages and cross-origin HTTP rewrites to api-shop.tanhdev.com.",
+      "status": "New",
+      "identified_at": "2026-11-28T18:25:00+07:00",
+      "owner": "Cloudflare Engineer",
+      "repayment_plan": "Migrate storefront-ui deployment target to @opennextjs/cloudflare (Workers + Static Assets) and wire SSR API calls through a Cloudflare Service Binding to public-api."
     }
   ],
-  "last_reviewed_at": "2026-07-28T12:15:00Z",
-  "reviewed_by": "Technical Lead"
+  "last_reviewed_at": "2026-11-28T19:15:00+07:00",
+  "reviewed_by": "Agent Coordinator & Technical Lead"
 }

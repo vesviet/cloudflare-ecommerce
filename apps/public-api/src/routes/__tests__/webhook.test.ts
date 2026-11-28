@@ -56,11 +56,18 @@ vi.mock('drizzle-orm', () => ({
 describe('Webhook API Unit Tests', () => {
   const mockEnv = {
     DB: {} as any,
+    STRIPE_WEBHOOK_QUEUE: {
+      send: vi.fn().mockResolvedValue(null)
+    } as any,
+    CARRIER_WEBHOOK_QUEUE: {
+      send: vi.fn().mockResolvedValue(null)
+    } as any,
     EVENT_QUEUE: {
       send: vi.fn().mockResolvedValue(null)
     } as any,
     STRIPE_SECRET_KEY: 'sk_test_mock',
-    STRIPE_WEBHOOK_SECRET: 'whsec_mock'
+    STRIPE_WEBHOOK_SECRET: 'whsec_mock',
+    CARRIER_WEBHOOK_SECRET: 'carrier_mock',
   };
 
   it('P0: Webhook rejects missing signature', async () => {
@@ -104,5 +111,21 @@ describe('Webhook API Unit Tests', () => {
     expect(res.status).toBe(200);
     const data = await res.json() as any;
     expect(data.received).toBe(true);
+    expect(mockEnv.STRIPE_WEBHOOK_QUEUE.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('P1: Webhook fails closed (503) when queue binding is missing', async () => {
+    const res = await webhook.request('/stripe', {
+      method: 'POST',
+      headers: { 'Stripe-Signature': 'valid_sig' },
+      body: JSON.stringify({ id: 'evt_no_q', type: 'checkout.session.completed', data: { object: {} } })
+    }, {
+      ...mockEnv,
+      STRIPE_WEBHOOK_QUEUE: undefined,
+    } as any);
+
+    expect(res.status).toBe(503);
+    const data = await res.json() as any;
+    expect(data.error).toBe('Webhook queue unavailable');
   });
 });

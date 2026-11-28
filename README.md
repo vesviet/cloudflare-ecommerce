@@ -1,81 +1,88 @@
-# Aura Store - Cloudflare E-commerce Platform
+# TanhDev Commerce — Cloudflare Edge E-Commerce Platform
 
-Aura Store is a 100% Serverless Edge e-commerce platform built on Cloudflare Workers, Cloudflare Pages, and Cloudflare D1. It is designed to be highly scalable, globally distributed, and maintain a "Zero DevOps" footprint while automatically serving Mobile Apps via auto-generated SDKs.
+A serverless edge e-commerce monorepo built on **Cloudflare Workers**, **Cloudflare Pages**, **Cloudflare D1**, **KV**, **R2**, **Queues**, and **Durable Objects**, managed with **Turborepo** and **pnpm** workspaces.
 
-## Business Context
-- **Problem**: Traditional e-commerce setups require heavy DevOps overhead, slow global response times, and manual synchronization between Backend APIs and Mobile Applications.
-- **Outcome**: A fully edge-native platform that reduces operational costs, ensures sub-millisecond API responses globally, and auto-generates Mobile SDKs (iOS & Android) on every contract change.
-- **Key Capabilities**: 
-  - Internal Role-Based Access Control (RBAC) for administrative roles.
-  - Global Storefront UI and secure Admin UI.
-  - Native Mobile SDK synchronization.
+## Production Surfaces & Domains
 
-## Architecture
+| Surface | Technology | Production URL |
+| :--- | :--- | :--- |
+| **Storefront UI** | Next.js 16 App Router + Zustand (Cloudflare Pages) | `https://aura-shop.tanhdev.com` |
+| **Public API** | Hono v4 on Cloudflare Workers + Durable Objects | `https://api-shop.tanhdev.com` |
+| **Admin UI** | Vite + React 19 SPA (Cloudflare Pages) | `https://admin.tanhdev.com` |
+| **Admin API** | Hono v4 on Cloudflare Workers + Zero Trust RBAC | `https://admin.tanhdev.com/api/*` |
 
-The system is a Monorepo powered by **Turborepo** and deployed entirely on the Cloudflare ecosystem.
+## Monorepo Architecture
 
-### Apps
-- `apps/storefront-ui`: Public-facing E-commerce website (Next.js 15+ / React).
-- `apps/admin-ui`: Internal administrative dashboard (Vite / React).
-- `apps/public-api`: Cloudflare Worker serving the Storefront UI and public integrations.
-- `apps/admin-api`: Cloudflare Worker serving the Admin UI, handling RBAC, content management, and fulfillment.
+### Applications (`apps/`)
+- `apps/storefront-ui`: Public storefront covering product catalog, search, flash sales, cart, checkout, customer portal (profile, addresses, loyalty, orders, TOTP 2FA), blog/events, guest order tracking, and COD landing pages.
+- `apps/admin-ui`: Internal management SPA with 15 tabs (Overview, Orders, Products, Categories, Customers, CMS, Team, Promotions, Promotion Rules, Flash Sales, Landing Pages, Landing Leads, Review Moderation, Audit Logs, Settings).
+- `apps/public-api`: Public REST API Worker, Stripe & Carrier webhook ingress, Queue consumers (`ecommerce-events-prod`, `stripe-webhook-prod`, `carrier-webhook-prod`), 3 Cron triggers (`*/5 * * * *`, `0 * * * *`, `0 0 * * *`), SEO sitemaps/RSS/Merchant feeds, and the `InventoryLockManagerDO` Durable Object host.
+- `apps/admin-api`: Back-office Worker protected by Cloudflare Access Zero Trust JWT verification and `requireRole` RBAC (`superadmin`, `manager`, `support`, `editor`), plus DLQ persistence to `failed_jobs`.
 
-### Packages
-- `packages/database`: D1 SQLite database schema and migrations (powered by Drizzle ORM).
-- `packages/contract`: Zod schemas and OpenAPI specifications used to validate API payloads.
+### Packages (`packages/`)
+- `packages/database`: Drizzle ORM schema (`src/schema.ts`), 24 D1 SQL migrations (`migrations/`), PBKDF2/JWT/TOTP utilities (`src/auth.ts`, `src/totp.ts`), and seed scripts.
+- `packages/core-services`: Domain services and repositories (`OrderService`, `InventoryService`, `InventoryRepository`, `InventoryLockManagerDO`, `PaymentService`, `PromotionEngine`, `PromotionRulesEngine`, `FlashSaleService`, `LoyaltyService`, `RmaService`, `FulfillmentService`, `CartService`, `CatalogService`, `ProductService`, `WishlistService`, `CacheService`).
+- `packages/contract`: Shared Zod + `@hono/zod-openapi` schemas, canonical order status transition table (`ALLOWED_ORDER_TRANSITIONS`), and OpenAPI 3.0 spec generator (`openapi.json`).
+- `packages/shared-routes`: Shared Hono routers (`customerRouter`, `mediaRouter`, `featureFlagsRoute`) and Cloudflare rate-limit middleware mounted by API Workers.
 
-### Generated SDKs
-- `sdks/dart/`: Auto-generated Flutter (Dart) SDK.
-- `sdks/swift/`: Auto-generated iOS (Swift 5) SDK.
+### Generated Mobile SDKs (`sdks/`)
+- `sdks/dart/`: Auto-generated Dart/Flutter client from `packages/contract/openapi.json`.
+- `sdks/swift/`: Auto-generated Swift 5 iOS client from `packages/contract/openapi.json`.
 
-## Core Workflows & CI/CD
+## Cloudflare Bindings Overview
 
-### 1. Deployment
-Pushes to `main` run the `deploy.yml` GitHub Actions pipeline. A mandatory quality gate job runs ESLint, Vitest, `pnpm audit`, and a Trivy filesystem scan; deployment only starts once it passes. The pipeline then applies D1 migrations, deploys both Workers, and builds and deploys the two Pages projects.
+- **D1 Database:** `ecommerce-db` (`DB` binding)
+- **KV Namespace:** `CACHE_KV` (catalog generation cache, shipping estimate cache, feature flags)
+- **R2 Buckets:** `PRODUCTS_R2` (`e-commerce`), `CMS_R2` (`cms`), `SHIPPING_LABELS_R2` (`shipping-labels`)
+- **Queues & DLQs:** `EVENT_QUEUE` (`ecommerce-events-prod`), `CART_RECOVERY_QUEUE` (`cart-recovery-queue-prod`), `STRIPE_WEBHOOK_QUEUE` (`stripe-webhook-prod`), `CARRIER_WEBHOOK_QUEUE` (`carrier-webhook-prod`), plus `*-dlq` consumers on `admin-api`
+- **Durable Objects:** `INVENTORY_DO` (`InventoryLockManagerDO`, sharded per `inventory:<locationId>`)
+- **Rate Limiters:** `AUTH_RATE_LIMITER`, `REVIEW_RATE_LIMITER`, `CHECKOUT_RATE_LIMITER`, `LEADS_RATE_LIMITER`
 
-### 2. Auto-generated Mobile SDKs
-Whenever `packages/contract/src` is updated, the `openapi-sdk.yml` pipeline:
-1. Compiles the Zod definitions into `openapi.json`.
-2. Generates the Dart and Swift API clients.
-3. Opens a pull request on the `auto/sdk-update` branch with the regenerated `/sdks/` output.
+## Machine & API Discovery Endpoints
 
-The SDK changes land after that pull request is reviewed and merged, so `main` is never written to directly by the generator.
-
-Mobile teams consume these SDKs directly via Git submodules or package managers pointing to the respective folders, ensuring they always have the latest API contracts without manual handoffs.
-
-## Internal RBAC & Security
-The system uses a strict Role-Based Access Control model managed in `packages/database`:
-- **Roles**: `superadmin`, `manager`, `support`, `editor`.
-- **Enforcement**: Middleware in `admin-api` validates JWT/Session tokens against D1 to authorize endpoints.
+| Endpoint | Format / Standard | Purpose |
+| :--- | :--- | :--- |
+| `https://aura-shop.tanhdev.com/auth.md` | Markdown (`# Auth.md`) | Authentication & registration discovery document |
+| `https://aura-shop.tanhdev.com/llms.txt` | Markdown | Curated storefront & public API summary for crawlers |
+| `https://aura-shop.tanhdev.com/.well-known/api-catalog` | RFC 9727 (`application/linkset+json`) | Storefront-origin API catalog linkset |
+| `https://aura-shop.tanhdev.com/.well-known/agent-card.json` | A2A v1.0 (`application/json`) | Public read-only capability card |
+| `https://aura-shop.tanhdev.com/.well-known/ai-catalog.json` | Typed JSON index | Umbrella index of discovery artifacts |
+| `https://api-shop.tanhdev.com/.well-known/api-catalog` | RFC 9727 (`application/linkset+json`) | Worker-origin API catalog linkset |
+| `https://api-shop.tanhdev.com/openapi.json` | OpenAPI 3.0 (`application/openapi+json`) | Public API OpenAPI specification |
+| `https://aura-shop.tanhdev.com/robots.txt` | Text + `Content-Signal` | Crawl rules, AI content signals, sitemap index pointer |
+| `https://aura-shop.tanhdev.com/sitemap.xml` | XML Sitemap Index | Proxied dynamic sitemaps for products, categories, posts, pages |
 
 ## Development Setup
 
 ### Prerequisites
-- Node.js 22+
-- `pnpm` 9+
+- Node.js 22+ (CI runs Node 24)
+- `pnpm` 9.1.0+
 - Cloudflare Wrangler CLI
-- [Stripe CLI](https://stripe.com/docs/stripe-cli) (For local webhook testing)
+- Stripe CLI (optional, for local webhook forwarding)
 
-### Running Locally
+### Common Commands
 ```bash
 # Install dependencies
 pnpm install
 
-# Start all local development servers
+# Start all local dev servers
 pnpm dev
+
+# Run verification checks
+pnpm --filter @ecommerce/core-services typecheck
+pnpm --filter @ecommerce/core-services test
+pnpm --filter public-api test
+pnpm --filter admin-api test
+pnpm --filter @ecommerce/contract test
+pnpm run lint
+
+# Regenerate OpenAPI specification
+pnpm --filter @ecommerce/contract build:openapi
 ```
 
-### Required Secrets
-`JWT_SECRET` must be set for every environment that serves customer routes. Registration, login, the customer session middleware, and the review and return endpoints return `500` when it is missing rather than falling back to a default, so a misconfigured environment fails loudly instead of issuing tokens signed with a known key.
+### Required Secrets & Environment Variables
+Never commit `.dev.vars`, `.env`, or secret values. Configure local variables in `apps/public-api/.dev.vars` (copied from `apps/public-api/.dev.vars.example`) and `apps/admin-api/.dev.vars`, and production secrets via `wrangler secret put <NAME>`:
 
-Set it locally in `apps/public-api/.dev.vars` and in production via `wrangler secret put JWT_SECRET`. The same applies to `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `CARRIER_WEBHOOK_SECRET`, `RESEND_API_KEY`, and `TURNSTILE_SECRET_KEY`.
-
-### Rate Limiting
-Login, registration, review submission, and checkout are rate limited through the Cloudflare rate limiting bindings declared in `apps/public-api/wrangler.toml`. Each limit uses its own `namespace_id`, and `period` may only be `10` or `60` seconds. When a binding is unavailable, such as in local dev or tests, requests pass through unlimited and a warning is logged.
-
-### Stripe Webhook Local Testing
-To test Stripe Webhooks locally, run the Stripe CLI to forward events to the local `public-api` worker:
-```bash
-stripe listen --forward-to localhost:8787/api/webhooks/stripe
-```
-Then copy the webhook secret provided by the CLI and set it in your `apps/public-api/.dev.vars` file as `STRIPE_WEBHOOK_SECRET=whsec_...`
+- `public-api`: `JWT_SECRET`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `CARRIER_WEBHOOK_SECRET`, `RESEND_API_KEY`, `TURNSTILE_SECRET_KEY`, `PARTNER_API_KEYS`
+- `admin-api`: `STRIPE_SECRET_KEY` (plus Cloudflare Access `TEAM_DOMAIN` and `AUDIENCE_TAG` in `wrangler.toml`)
+- `storefront-ui`: `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY` (public site key only)

@@ -1,17 +1,23 @@
 export type TurnstileResult = { ok: true } | { ok: false; status: 403 | 503; message: string };
 
+export interface TurnstileOptions {
+  environment?: string;
+  remoteIp?: string;
+}
+
 /**
  * Verifies a Cloudflare Turnstile token against siteverify.
- * Env-gated: when no secret is configured the check passes so local/dev and QA
- * environments keep working; production must set TURNSTILE_SECRET_KEY.
- * Uses a 5s timeout (DEF-007) — the Worker default of 30s would block requests
- * on a slow Cloudflare response.
+ * Fails closed when TURNSTILE_SECRET_KEY is missing in production.
  */
 export async function verifyTurnstile(
   secretKey: string | undefined,
-  token: string | undefined
+  token: string | null | undefined,
+  options?: TurnstileOptions
 ): Promise<TurnstileResult> {
   if (!secretKey) {
+    if (options?.environment === 'production') {
+      return { ok: false, status: 503, message: 'Security verification misconfigured' };
+    }
     return { ok: true };
   }
   if (!token) {
@@ -21,6 +27,9 @@ export async function verifyTurnstile(
   const formData = new FormData();
   formData.append('secret', secretKey);
   formData.append('response', token);
+  if (options?.remoteIp) {
+    formData.append('remoteip', options.remoteIp);
+  }
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);

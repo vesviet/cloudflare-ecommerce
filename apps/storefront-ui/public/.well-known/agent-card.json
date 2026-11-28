@@ -1,0 +1,67 @@
+{
+  "name": "TanhDev Commerce Storefront Agent Interface",
+  "description": "Public read-only commerce discovery card for browsing product catalogs, categories, active flash sales, shipping estimates, and guest order tracking on TanhDev Commerce.",
+  "url": "https://aura-shop.tanhdev.com",
+  "version": "1.0.0",
+  "protocolVersion": "1.0",
+  "documentationUrl": "https://aura-shop.tanhdev.com/llms.txt",
+  "provider": {
+    "organization": "TanhDev Commerce",
+    "url": "https://aura-shop.tanhdev.com"
+  },
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false,
+    "stateTransitionHistory": false
+  },
+  "defaultInputModes": [
+    "text/plain",
+    "application/json"
+  ],
+  "defaultOutputModes": [
+    "application/json",
+    "text/markdown"
+  ],
+  "skills": [
+    {
+      "id": "catalog-browse-and-search",
+      "name": "Catalog Browse & Search",
+      "description": "Retrieve published products, categories, pricing, and stock availability via the Public API.",
+      "tags": [
+        "ecommerce",
+        "catalog",
+        "read-only"
+      ],
+      "examples": [
+        "GET https://api-shop.tanhdev.com/api/products",
+        "GET https://api-shop.tanhdev.com/api/products/search?q=sofa"
+      ]
+    },
+    {
+      "id": "flash-sale-and-shipping-quote",
+      "name": "Flash Sale & Shipping Estimate",
+      "description": "Inspect active flash-sale pricing/quotas and estimate shipping fees by postcode.",
+      "tags": [
+        "pricing",
+        "shipping",
+        "read-only"
+      ],
+      "examples": [
+        "GET https://api-shop.tanhdev.com/api/flash-sales/active",
+        "GET https://api-shop.tanhdev.com/api/checkout/shipping-estimate?postcode=700000"
+      ]
+    },
+    {
+      "id": "guest-order-tracking",
+      "name": "Guest Order Tracking",
+      "description": "Look up sanitized order status and line items using order_id and matching customer email.",
+      "tags": [
+        "orders",
+        "tracking"
+      ],
+      "examples": [
+        "POST https://api-shop.tanhdev.com/api/orders/track"
+      ]
+    }
+  ]
+}

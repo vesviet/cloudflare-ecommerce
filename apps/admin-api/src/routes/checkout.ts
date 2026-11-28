@@ -100,9 +100,8 @@ checkout.post('/store/orders', requireRole(['superadmin', 'manager', 'editor']),
       );
     }
 
-    // Flat shipping fee for admin POS orders (VNĐ minor units, zone-agnostic).
-    // TODO: Replace with address-based zone lookup from the public-api shipping-estimate endpoint.
-    const ADMIN_FLAT_SHIPPING_FEE_VND_CENTS = 999;
+    // Free shipping policy across all sales channels (0 VND).
+    const ADMIN_FLAT_SHIPPING_FEE_VND_CENTS = 0;
     totalAmount += ADMIN_FLAT_SHIPPING_FEE_VND_CENTS;
 
     // Stripe Customer ID & UTM/Affiliate Attribution for logged-in user

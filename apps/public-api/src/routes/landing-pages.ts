@@ -3,6 +3,8 @@ import { createDb, schema } from '@ecommerce/database';
 import { eq, inArray } from 'drizzle-orm';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
+import { DEFAULT_LOCATION_ID } from '@ecommerce/contract';
+import { InventoryRepository } from '@ecommerce/core-services';
 import { rateLimit, clientIp } from '@ecommerce/shared-routes';
 import { getSetting } from '../utils/settingsCache';
 import { verifyTurnstile } from '../utils/turnstile';
@@ -40,7 +42,9 @@ const landingPages = new Hono<{
   Bindings: { 
     DB: D1Database; 
     CACHE_KV: KVNamespace;
-    TURNSTILE_SECRET_KEY: string;
+    INVENTORY_DO?: DurableObjectNamespace;
+    TURNSTILE_SECRET_KEY?: string;
+    ENVIRONMENT?: string;
     WEBHOOK_CRM_URL?: string;
   } 
 }>();
@@ -190,17 +194,13 @@ landingPages.post('/leads', limitLeads, zValidator('json', LeadSubmissionSchema)
       turnstile_token, payment_method,
     } = body;
 
-    // 1. Verify Turnstile.
-    // Every token is verified against siteverify. Local and QA environments use
-    // Cloudflare's always-passing testing secret rather than a trusted token value,
-    // because any token value a client can send is a value an attacker can send.
-    if (c.env.TURNSTILE_SECRET_KEY) {
-      const turnstile = await verifyTurnstile(c.env.TURNSTILE_SECRET_KEY, turnstile_token);
-      if (!turnstile.ok) {
-        return c.json({ success: false, error: turnstile.message }, turnstile.status);
-      }
-    } else {
-      console.warn('[Landing Pages] TURNSTILE_SECRET_KEY is not set — lead submissions are unprotected');
+    // 1. Verify Turnstile (fail-closed in production).
+    const turnstile = await verifyTurnstile(c.env.TURNSTILE_SECRET_KEY, turnstile_token, {
+      environment: c.env.ENVIRONMENT,
+      remoteIp: c.req.header('CF-Connecting-IP'),
+    });
+    if (!turnstile.ok) {
+      return c.json({ success: false, error: turnstile.message }, turnstile.status);
     }
 
     const db = createDb(c.env.DB);
@@ -227,35 +227,33 @@ landingPages.post('/leads', limitLeads, zValidator('json', LeadSubmissionSchema)
       }
     }
 
-    // 2b. Server-side COD amount: recompute from the base price list so the
-    // order total never trusts the client payload. When the landing page maps
-    // to a known product we own the price; fall back to the client value only
-    // for unmapped (combo) pages, and log drift in that case.
-    let serverTotalAmount: number | null = null;
-    if (lpProduct?.product_id) {
-      let qty = 1;
-      if (selected_variants_json) {
-        try {
-          const selected = Array.isArray(selected_variants_json)
-            ? selected_variants_json
-            : JSON.parse(selected_variants_json as any);
-          const sum = (selected as any[]).reduce((s, v) => s + (Number(v?.quantity) || 0), 0);
-          if (sum > 0) qty = sum;
-        } catch { /* keep qty = 1 */ }
-      }
+    // 2b. Resolve per-item quantities & server-side COD pricing from base price list.
+    const itemQtyMap = new Map<string, number>();
+    let selectedVariantsList: any[] = [];
+    if (selected_variants_json) {
+      try {
+        const parsed = Array.isArray(selected_variants_json)
+          ? selected_variants_json
+          : JSON.parse(selected_variants_json as any);
+        if (Array.isArray(parsed)) selectedVariantsList = parsed;
+      } catch { /* ignore */ }
+    }
 
-      const targetIds = new Set<string>([lpProduct.product_id]);
-      if (selected_variants_json) {
-        try {
-          const selected = Array.isArray(selected_variants_json)
-            ? selected_variants_json
-            : JSON.parse(selected_variants_json as any);
-          for (const v of selected as any[]) {
-            if (v?.variation_id) targetIds.add(v.variation_id);
-            if (v?.product_id) targetIds.add(v.product_id);
-          }
-        } catch { /* ignore */ }
+    for (const v of selectedVariantsList) {
+      const targetId = v?.variation_id || v?.product_id || lpProduct?.product_id;
+      const q = Math.max(0, Math.floor(Number(v?.quantity) || 0));
+      if (targetId && q > 0) {
+        itemQtyMap.set(targetId, (itemQtyMap.get(targetId) || 0) + q);
       }
+    }
+    if (itemQtyMap.size === 0 && lpProduct?.product_id) {
+      itemQtyMap.set(lpProduct.product_id, 1);
+    }
+
+    const priceMap = new Map<string, number>();
+    if (lpProduct?.product_id || itemQtyMap.size > 0) {
+      const targetIds = new Set<string>(itemQtyMap.keys());
+      if (lpProduct?.product_id) targetIds.add(lpProduct.product_id);
 
       const priceRows = await db
         .select({ product_id: schema.priceListItems.product_id, price: schema.priceListItems.price })
@@ -263,14 +261,28 @@ landingPages.post('/leads', limitLeads, zValidator('json', LeadSubmissionSchema)
         .where(inArray(schema.priceListItems.product_id, [...targetIds]))
         .all();
 
-      if (priceRows.length > 0) {
-        // Prefer the variant price when variants were selected, else the page product price.
-        const selectedPrice =
-          priceRows.find((r: any) => r.product_id !== lpProduct.product_id)?.price ??
-          priceRows.find((r: any) => r.product_id === lpProduct.product_id)?.price;
-        if (selectedPrice !== undefined) {
-          serverTotalAmount = selectedPrice * qty;
+      for (const r of priceRows as any[]) {
+        if (r?.product_id && r?.price !== undefined && r?.price !== null) {
+          priceMap.set(r.product_id, Number(r.price));
         }
+      }
+    }
+
+    let serverTotalAmount: number | null = null;
+    if (lpProduct?.product_id && priceMap.size > 0) {
+      const fallbackPrice = priceMap.get(lpProduct.product_id);
+      let computed = 0;
+      let resolvedAll = true;
+      for (const [pid, qty] of itemQtyMap.entries()) {
+        const unit = priceMap.get(pid) ?? fallbackPrice;
+        if (unit === undefined) {
+          resolvedAll = false;
+          break;
+        }
+        computed += unit * qty;
+      }
+      if (resolvedAll) {
+        serverTotalAmount = computed;
       }
     }
 
@@ -281,16 +293,11 @@ landingPages.post('/leads', limitLeads, zValidator('json', LeadSubmissionSchema)
       );
     }
 
-    // 3. Create Linked Order
-    // DEBT-013 FIX: Feature flag 'enable-cod-orders' (D1 settings table, default: true).
-    // When false, COD submissions are still accepted but land as 'pending' — staff reviews
-    // before confirming. Disable via: UPDATE settings SET value='false' WHERE key='enable-cod-orders'
-    // or via Admin UI. No code deploy required to kill COD flow in production.
     const isCodEnabled = await getSetting(db, 'enable-cod-orders', true);
     const orderStatus =
       payment_method === 'cod' && isCodEnabled ? 'confirmed' :
-      payment_method === 'cod' && !isCodEnabled ? 'pending' : // COD disabled → staff reviews
-      'pending'; // bank_transfer always pending until proof
+      payment_method === 'cod' && !isCodEnabled ? 'pending' :
+      'pending';
 
     const shippingAddress = {
       name: customer_name,
@@ -299,13 +306,24 @@ landingPages.post('/leads', limitLeads, zValidator('json', LeadSubmissionSchema)
       note: customer_note,
     };
 
-    // Generate a short human-readable reference (8 uppercase hex chars)
     const orderReference = orderId.replace(/-/g, '').slice(0, 8).toUpperCase();
 
-    // DEBT-009 FIX: Wrap all 3 DB inserts in a single transaction.
-    // Previously: orders insert + orderItems insert were separate calls — if orderItems
-    // failed after orders succeeded, a confirmed order with no items would be orphaned.
-    // drizzle-orm/d1 wraps SQLite BEGIN/COMMIT so partial failure rolls back atomically.
+    const deductItems = Array.from(itemQtyMap.entries()).map(([productId, quantity]) => ({
+      productId,
+      quantity,
+    }));
+
+    // Atomically deduct stock for COD landing-page orders when runtime storage bindings are active.
+    const canDeductStock = Boolean(c.env.INVENTORY_DO || typeof (c.env.DB as any)?.prepare === 'function');
+    let stockDeducted = false;
+    if (deductItems.length > 0 && payment_method === 'cod' && canDeductStock) {
+      const ok = await InventoryRepository.deductStock(c.env, deductItems, DEFAULT_LOCATION_ID);
+      if (!ok) {
+        return c.json({ success: false, error: 'Sản phẩm hiện đã hết hàng. Vui lòng thử lại sau.' }, 409);
+      }
+      stockDeducted = true;
+    }
+
     const batchStmts = [];
     batchStmts.push(db.insert(schema.orders).values({
       id: orderId,
@@ -318,19 +336,22 @@ landingPages.post('/leads', limitLeads, zValidator('json', LeadSubmissionSchema)
       shipping_address_json: JSON.stringify(shippingAddress),
     }));
 
-    // Insert order items if the landing page maps to a product
-    if (lpProduct?.product_id) {
-      const orderItemId = crypto.randomUUID();
+    const totalQty = deductItems.reduce((sum, item) => sum + item.quantity, 0);
+    const parentFallbackPrice = lpProduct?.product_id ? priceMap.get(lpProduct.product_id) : undefined;
+    for (const item of deductItems) {
+      const unitPrice =
+        priceMap.get(item.productId) ??
+        parentFallbackPrice ??
+        (totalQty > 0 ? Math.round(finalTotalAmount / totalQty) : finalTotalAmount);
       batchStmts.push(db.insert(schema.orderItems).values({
-        id: orderItemId,
+        id: crypto.randomUUID(),
         order_id: orderId,
-        product_id: lpProduct.product_id,
-        quantity: 1,
-        price_at_purchase: finalTotalAmount,
+        product_id: item.productId,
+        quantity: item.quantity,
+        price_at_purchase: unitPrice,
       }));
     }
 
-    // Lead row linked to the same order — all three rows commit or all roll back
     batchStmts.push(db.insert(schema.landingPageLeads).values({
       id: leadId,
       landing_page_id,
@@ -350,7 +371,14 @@ landingPages.post('/leads', limitLeads, zValidator('json', LeadSubmissionSchema)
       sync_status: 'pending',
     }));
 
-    await db.batch(batchStmts as any);
+    try {
+      await db.batch(batchStmts as any);
+    } catch (batchErr) {
+      if (stockDeducted) {
+        await InventoryRepository.restock(c.env, deductItems, DEFAULT_LOCATION_ID);
+      }
+      throw batchErr;
+    }
 
     // DEBT-012 FIX: Structured observability log — visible in CF Worker real-time logs
     // and queryable via wrangler tail. Use this to build a COD dashboard metric.

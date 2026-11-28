@@ -61,15 +61,15 @@ function makePaymentDb(...responses: (object | null)[]) {
 describe('PaymentService.calculatePricing', () => {
 
   // ── BASELINE ────────────────────────────────────────────────────────────
-  it('TC-PAY-01: no customer, no coupon → only shipping applied', async () => {
+  it('TC-PAY-01: no customer, no coupon → defaults to free shipping (0 VND)', async () => {
     // No customer_id, no coupon_code → 0 get() calls expected
     const db = makePaymentDb();
-    const result = await PaymentService.calculatePricing(db, 2000, undefined, undefined, 999);
+    const result = await PaymentService.calculatePricing(db, 2000);
 
     expect(result.discountAmount).toBe(0);
-    expect(result.shippingFeeCents).toBe(999);
-    expect(result.taxAmountCents).toBe(0); // VAT removed (decision #3)
-    expect(result.totalAmountCents).toBe(2999);
+    expect(result.shippingFeeCents).toBe(0);
+    expect(result.taxAmountCents).toBe(0);
+    expect(result.totalAmountCents).toBe(2000);
     expect(result.appliedCouponId).toBeNull();
   });
 
@@ -300,6 +300,16 @@ describe('PaymentService.createStripeSession', () => {
 
     warnSpy.mockRestore();
   });
+
+  it('TC-PAY-35: rejects raw VND-to-USD currency mismatch when USD is requested', async () => {
+    const validItems = [{ variation_id: 'var_1', quantity: 1, price: 4500000, name: 'Sober Chair' }];
+    await expect(
+      PaymentService.createStripeSession(
+        'sk_test', 'https://shop.example.com', 'ord-mismatch',
+        validItems, 4500000, 0, 0, 0, 'u@e.com', undefined, undefined, 'usd'
+      )
+    ).rejects.toThrow('Currency mismatch');
+  });
 });
 
 // ──────────────────────────────────────────────
@@ -349,8 +359,8 @@ describe('PaymentService.resolvePaymentIntentId', () => {
 });
 
 describe('PAYMENT_CONFIG', () => {
-  it('exports DEFAULT_CURRENCY and STORE_CURRENCY constants', () => {
-    expect(PAYMENT_CONFIG.DEFAULT_CURRENCY).toBe('usd');
+  it('exports DEFAULT_CURRENCY (vnd) and STORE_CURRENCY (VND) constants', () => {
+    expect(PAYMENT_CONFIG.DEFAULT_CURRENCY).toBe('vnd');
     expect(PAYMENT_CONFIG.STORE_CURRENCY).toBe('VND');
   });
 });

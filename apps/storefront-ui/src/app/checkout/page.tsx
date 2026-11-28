@@ -63,6 +63,7 @@ function CheckoutInner() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [redeemPoints, setRedeemPoints] = useState(0);
+  const [paymentMethod, setPaymentMethod] = useState<'cod' | 'bank_transfer'>('cod');
   const [idempotencyKey] = useState(() => crypto.randomUUID());
 
   const priceChanged = usePriceValidation(items, updatePrices);
@@ -120,6 +121,7 @@ function CheckoutInner() {
         b2b_company: isB2B ? b2bCompany : undefined,
         b2b_vat_id: isB2B ? b2bVatId : undefined,
         accepts_marketing: acceptsMarketing,
+        payment_method: paymentMethod,
         turnstileToken: turnstileToken,
       };
 
@@ -131,7 +133,10 @@ function CheckoutInner() {
           window.location.href = res.checkout_url;
         } else if (res.order_id) {
           clearCart();
-          const successParams = new URLSearchParams({ order_id: res.order_id });
+          const successParams = new URLSearchParams({
+            order_id: res.order_id,
+            payment_method: paymentMethod,
+          });
           if (res.order_token) successParams.set('order_token', res.order_token);
           router.push(`/checkout/success?${successParams.toString()}`);
         } else {
@@ -205,6 +210,38 @@ function CheckoutInner() {
             onChangeB2bVatId={setB2bVatId}
             onChangeAcceptsMarketing={setAcceptsMarketing}
           />
+
+          <div className="glass glass-card" style={{ padding: '24px', marginBottom: '24px' }}>
+            <h3 style={{ marginBottom: '14px', fontSize: '1.05rem' }}>Payment Method (VNĐ)</h3>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '12px 14px', borderRadius: '8px', border: paymentMethod === 'cod' ? '1px solid var(--accent-color)' : '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.03)', cursor: 'pointer' }}>
+                <input
+                  type="radio"
+                  name="payment_method"
+                  value="cod"
+                  checked={paymentMethod === 'cod'}
+                  onChange={() => setPaymentMethod('cod')}
+                />
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: '0.95rem' }}>Thanh toán khi nhận hàng (COD)</div>
+                  <div style={{ color: 'var(--text-muted)', fontSize: '0.82rem' }}>Miễn phí vận chuyển toàn quốc — thanh toán tiền mặt khi giao hàng.</div>
+                </div>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '12px 14px', borderRadius: '8px', border: paymentMethod === 'bank_transfer' ? '1px solid var(--accent-color)' : '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.03)', cursor: 'pointer' }}>
+                <input
+                  type="radio"
+                  name="payment_method"
+                  value="bank_transfer"
+                  checked={paymentMethod === 'bank_transfer'}
+                  onChange={() => setPaymentMethod('bank_transfer')}
+                />
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: '0.95rem' }}>Chuyển khoản ngân hàng (VietQR / Bank Transfer)</div>
+                  <div style={{ color: 'var(--text-muted)', fontSize: '0.82rem' }}>Nhận mã tham chiếu đơn hàng VNĐ ngay sau khi đặt.</div>
+                </div>
+              </label>
+            </div>
+          </div>
 
           {TURNSTILE_SITE_KEY && (
             <div style={{ marginBottom: '24px' }}>

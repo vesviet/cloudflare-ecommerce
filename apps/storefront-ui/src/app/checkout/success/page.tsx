@@ -25,6 +25,7 @@ function CheckoutSuccessInner() {
 
   const orderId = searchParams.get('order_id');
   const orderToken = searchParams.get('order_token');
+  const paymentMethod = searchParams.get('payment_method') || 'cod';
   const shortId = orderId ? orderId.slice(0, 8).toUpperCase() : '';
 
   // T1.4: the Order Reference block is only rendered when the signed
@@ -85,6 +86,24 @@ function CheckoutSuccessInner() {
           </div>
         )}
 
+        {showReference && paymentMethod === 'bank_transfer' && (
+          <div style={{
+            margin: '0 auto 20px',
+            padding: '14px 20px',
+            background: 'rgba(56,189,248,0.08)',
+            border: '1px solid rgba(56,189,248,0.25)',
+            borderRadius: '10px',
+            textAlign: 'left',
+          }}>
+            <p style={{ fontWeight: 600, fontSize: '0.9rem', marginBottom: '6px', color: '#38bdf8' }}>
+              Thông tin chuyển khoản ngân hàng (VNĐ)
+            </p>
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', lineHeight: 1.5 }}>
+              Nội dung chuyển khoản: <strong style={{ color: 'white' }}>#{shortId}</strong>
+            </p>
+          </div>
+        )}
+
         <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginBottom: '32px', lineHeight: 1.6 }}>
           You will receive a confirmation email shortly. If you have any questions, contact our support team.
         </p>
@@ -130,7 +149,7 @@ function CheckoutSuccessInner() {
         </div>
 
         <p style={{ color: 'rgba(255,255,255,0.2)', fontSize: '0.7rem', marginTop: '24px' }}>
-          🔒 Secured by Stripe · Your payment information is never stored on our servers.
+          ✓ Đơn hàng được xử lý an toàn với đơn vị tiền tệ VNĐ &amp; miễn phí vận chuyển.
         </p>
       </div>
     </main>
