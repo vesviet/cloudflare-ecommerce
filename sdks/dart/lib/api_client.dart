@@ -11,7 +11,7 @@
 part of openapi.api;
 
 class ApiClient {
-  ApiClient({this.basePath = 'https://api.aura.store', this.authentication,});
+  ApiClient({this.basePath = 'https://api-shop.tanhdev.com', this.authentication,});
 
   final String basePath;
   final Authentication? authentication;
@@ -182,18 +182,50 @@ class ApiClient {
           return valueString == 'true' || valueString == '1';
         case 'DateTime':
           return value is DateTime ? value : DateTime.tryParse(value);
-        case 'ApiCheckoutGuestPost200Response':
-          return ApiCheckoutGuestPost200Response.fromJson(value);
+        case 'ApiCategoriesGet200Response':
+          return ApiCategoriesGet200Response.fromJson(value);
+        case 'ApiCheckoutPost200Response':
+          return ApiCheckoutPost200Response.fromJson(value);
+        case 'ApiCheckoutPost200ResponseBankTransfer':
+          return ApiCheckoutPost200ResponseBankTransfer.fromJson(value);
+        case 'ApiCheckoutShippingEstimateGet200Response':
+          return ApiCheckoutShippingEstimateGet200Response.fromJson(value);
+        case 'ApiFlashSalesActiveGet200Response':
+          return ApiFlashSalesActiveGet200Response.fromJson(value);
+        case 'ApiOrdersTrackPost200Response':
+          return ApiOrdersTrackPost200Response.fromJson(value);
+        case 'ApiOrdersTrackPostRequest':
+          return ApiOrdersTrackPostRequest.fromJson(value);
+        case 'ApiProductsGet200Response':
+          return ApiProductsGet200Response.fromJson(value);
+        case 'ApiProductsSlugGet200Response':
+          return ApiProductsSlugGet200Response.fromJson(value);
         case 'Checkout':
           return Checkout.fromJson(value);
+        case 'CheckoutAcceptsMarketing':
+          return CheckoutAcceptsMarketing.fromJson(value);
         case 'CheckoutAddress':
           return CheckoutAddress.fromJson(value);
         case 'CheckoutItemsInner':
           return CheckoutItemsInner.fromJson(value);
+        case 'Coupon':
+          return Coupon.fromJson(value);
         case 'ErrorResponse':
           return ErrorResponse.fromJson(value);
+        case 'Fulfillment':
+          return Fulfillment.fromJson(value);
+        case 'FulfillmentItemsInner':
+          return FulfillmentItemsInner.fromJson(value);
         case 'Product':
           return Product.fromJson(value);
+        case 'RMA':
+          return RMA.fromJson(value);
+        case 'Review':
+          return Review.fromJson(value);
+        case 'TrackOrder':
+          return TrackOrder.fromJson(value);
+        case 'Wishlist':
+          return Wishlist.fromJson(value);
         default:
           dynamic match;
           if (value is List && (match = _regList.firstMatch(targetType)?.group(1)) != null) {

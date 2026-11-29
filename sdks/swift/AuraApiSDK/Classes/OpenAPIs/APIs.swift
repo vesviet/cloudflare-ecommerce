@@ -9,7 +9,7 @@ import Foundation
 import FoundationNetworking
 #endif
 open class AuraApiSDKAPI {
-    public static var basePath = "https://api.aura.store"
+    public static var basePath = "https://api-shop.tanhdev.com"
     public static var customHeaders: [String: String] = [:]
     public static var credential: URLCredential?
     public static var requestBuilderFactory: RequestBuilderFactory = URLSessionRequestBuilderFactory()

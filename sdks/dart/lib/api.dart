@@ -30,12 +30,28 @@ part 'auth/http_bearer_auth.dart';
 
 part 'api/default_api.dart';
 
-part 'model/api_checkout_guest_post200_response.dart';
+part 'model/api_categories_get200_response.dart';
+part 'model/api_checkout_post200_response.dart';
+part 'model/api_checkout_post200_response_bank_transfer.dart';
+part 'model/api_checkout_shipping_estimate_get200_response.dart';
+part 'model/api_flash_sales_active_get200_response.dart';
+part 'model/api_orders_track_post200_response.dart';
+part 'model/api_orders_track_post_request.dart';
+part 'model/api_products_get200_response.dart';
+part 'model/api_products_slug_get200_response.dart';
 part 'model/checkout.dart';
+part 'model/checkout_accepts_marketing.dart';
 part 'model/checkout_address.dart';
 part 'model/checkout_items_inner.dart';
+part 'model/coupon.dart';
 part 'model/error_response.dart';
+part 'model/fulfillment.dart';
+part 'model/fulfillment_items_inner.dart';
 part 'model/product.dart';
+part 'model/rma.dart';
+part 'model/review.dart';
+part 'model/track_order.dart';
+part 'model/wishlist.dart';
 
 
 /// An [ApiClient] instance that uses the default values obtained from

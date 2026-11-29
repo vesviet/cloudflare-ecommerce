@@ -13,15 +13,14 @@ import AnyCodable
 open class DefaultAPI {
 
     /**
-     Submit a guest order
+     List categories
      
-     - parameter checkout: (body)  (optional)
      - parameter apiResponseQueue: The queue on which api response is dispatched.
      - parameter completion: completion handler to receive the data and the error objects
      */
     @discardableResult
-    open class func apiCheckoutGuestPost(checkout: Checkout? = nil, apiResponseQueue: DispatchQueue = AuraApiSDKAPI.apiResponseQueue, completion: @escaping ((_ data: ApiCheckoutGuestPost200Response?, _ error: Error?) -> Void)) -> RequestTask {
-        return apiCheckoutGuestPostWithRequestBuilder(checkout: checkout).execute(apiResponseQueue) { result in
+    open class func apiCategoriesGet(apiResponseQueue: DispatchQueue = AuraApiSDKAPI.apiResponseQueue, completion: @escaping ((_ data: ApiCategoriesGet200Response?, _ error: Error?) -> Void)) -> RequestTask {
+        return apiCategoriesGetWithRequestBuilder().execute(apiResponseQueue) { result in
             switch result {
             case let .success(response):
                 completion(response.body, nil)
@@ -32,14 +31,57 @@ open class DefaultAPI {
     }
 
     /**
-     Submit a guest order
-     - POST /api/checkout/guest
-     - Guest checkout
-     - parameter checkout: (body)  (optional)
-     - returns: RequestBuilder<ApiCheckoutGuestPost200Response> 
+     List categories
+     - GET /api/categories
+     - Retrieve the nested storefront category tree.
+     - returns: RequestBuilder<ApiCategoriesGet200Response> 
      */
-    open class func apiCheckoutGuestPostWithRequestBuilder(checkout: Checkout? = nil) -> RequestBuilder<ApiCheckoutGuestPost200Response> {
-        let localVariablePath = "/api/checkout/guest"
+    open class func apiCategoriesGetWithRequestBuilder() -> RequestBuilder<ApiCategoriesGet200Response> {
+        let localVariablePath = "/api/categories"
+        let localVariableURLString = AuraApiSDKAPI.basePath + localVariablePath
+        let localVariableParameters: [String: Any]? = nil
+
+        let localVariableUrlComponents = URLComponents(string: localVariableURLString)
+
+        let localVariableNillableHeaders: [String: Any?] = [
+            :
+        ]
+
+        let localVariableHeaderParameters = APIHelper.rejectNilHeaders(localVariableNillableHeaders)
+
+        let localVariableRequestBuilder: RequestBuilder<ApiCategoriesGet200Response>.Type = AuraApiSDKAPI.requestBuilderFactory.getBuilder()
+
+        return localVariableRequestBuilder.init(method: "GET", URLString: (localVariableUrlComponents?.string ?? localVariableURLString), parameters: localVariableParameters, headers: localVariableHeaderParameters, requiresAuthentication: false)
+    }
+
+    /**
+     Create checkout order
+     
+     - parameter checkout: (body)  (optional)
+     - parameter apiResponseQueue: The queue on which api response is dispatched.
+     - parameter completion: completion handler to receive the data and the error objects
+     */
+    @discardableResult
+    open class func apiCheckoutPost(checkout: Checkout? = nil, apiResponseQueue: DispatchQueue = AuraApiSDKAPI.apiResponseQueue, completion: @escaping ((_ data: ApiCheckoutPost200Response?, _ error: Error?) -> Void)) -> RequestTask {
+        return apiCheckoutPostWithRequestBuilder(checkout: checkout).execute(apiResponseQueue) { result in
+            switch result {
+            case let .success(response):
+                completion(response.body, nil)
+            case let .failure(error):
+                completion(nil, error)
+            }
+        }
+    }
+
+    /**
+     Create checkout order
+     - POST /api/checkout
+     - Validate inventory, calculate pricing/discounts, create order, and initialize payment session.
+     - parameter checkout: (body)  (optional)
+     - returns: RequestBuilder<ApiCheckoutPost200Response> 
+     */
+    open class func apiCheckoutPostWithRequestBuilder(checkout: Checkout? = nil) -> RequestBuilder<ApiCheckoutPost200Response> {
+        let localVariablePath = "/api/checkout"
         let localVariableURLString = AuraApiSDKAPI.basePath + localVariablePath
         let localVariableParameters = JSONEncodingHelper.encodingParameters(forEncodableObject: checkout)
 
@@ -51,7 +93,140 @@ open class DefaultAPI {
 
         let localVariableHeaderParameters = APIHelper.rejectNilHeaders(localVariableNillableHeaders)
 
-        let localVariableRequestBuilder: RequestBuilder<ApiCheckoutGuestPost200Response>.Type = AuraApiSDKAPI.requestBuilderFactory.getBuilder()
+        let localVariableRequestBuilder: RequestBuilder<ApiCheckoutPost200Response>.Type = AuraApiSDKAPI.requestBuilderFactory.getBuilder()
+
+        return localVariableRequestBuilder.init(method: "POST", URLString: (localVariableUrlComponents?.string ?? localVariableURLString), parameters: localVariableParameters, headers: localVariableHeaderParameters, requiresAuthentication: false)
+    }
+
+    /**
+     Estimate shipping fee
+     
+     - parameter postcode: (query)  (optional)
+     - parameter apiResponseQueue: The queue on which api response is dispatched.
+     - parameter completion: completion handler to receive the data and the error objects
+     */
+    @discardableResult
+    open class func apiCheckoutShippingEstimateGet(postcode: String? = nil, apiResponseQueue: DispatchQueue = AuraApiSDKAPI.apiResponseQueue, completion: @escaping ((_ data: ApiCheckoutShippingEstimateGet200Response?, _ error: Error?) -> Void)) -> RequestTask {
+        return apiCheckoutShippingEstimateGetWithRequestBuilder(postcode: postcode).execute(apiResponseQueue) { result in
+            switch result {
+            case let .success(response):
+                completion(response.body, nil)
+            case let .failure(error):
+                completion(nil, error)
+            }
+        }
+    }
+
+    /**
+     Estimate shipping fee
+     - GET /api/checkout/shipping-estimate
+     - Estimate shipping fee in VND for a given destination postcode.
+     - parameter postcode: (query)  (optional)
+     - returns: RequestBuilder<ApiCheckoutShippingEstimateGet200Response> 
+     */
+    open class func apiCheckoutShippingEstimateGetWithRequestBuilder(postcode: String? = nil) -> RequestBuilder<ApiCheckoutShippingEstimateGet200Response> {
+        let localVariablePath = "/api/checkout/shipping-estimate"
+        let localVariableURLString = AuraApiSDKAPI.basePath + localVariablePath
+        let localVariableParameters: [String: Any]? = nil
+
+        var localVariableUrlComponents = URLComponents(string: localVariableURLString)
+        localVariableUrlComponents?.queryItems = APIHelper.mapValuesToQueryItems([
+            "postcode": (wrappedValue: postcode?.encodeToJSON(), isExplode: true),
+        ])
+
+        let localVariableNillableHeaders: [String: Any?] = [
+            :
+        ]
+
+        let localVariableHeaderParameters = APIHelper.rejectNilHeaders(localVariableNillableHeaders)
+
+        let localVariableRequestBuilder: RequestBuilder<ApiCheckoutShippingEstimateGet200Response>.Type = AuraApiSDKAPI.requestBuilderFactory.getBuilder()
+
+        return localVariableRequestBuilder.init(method: "GET", URLString: (localVariableUrlComponents?.string ?? localVariableURLString), parameters: localVariableParameters, headers: localVariableHeaderParameters, requiresAuthentication: false)
+    }
+
+    /**
+     Get active flash sale
+     
+     - parameter apiResponseQueue: The queue on which api response is dispatched.
+     - parameter completion: completion handler to receive the data and the error objects
+     */
+    @discardableResult
+    open class func apiFlashSalesActiveGet(apiResponseQueue: DispatchQueue = AuraApiSDKAPI.apiResponseQueue, completion: @escaping ((_ data: ApiFlashSalesActiveGet200Response?, _ error: Error?) -> Void)) -> RequestTask {
+        return apiFlashSalesActiveGetWithRequestBuilder().execute(apiResponseQueue) { result in
+            switch result {
+            case let .success(response):
+                completion(response.body, nil)
+            case let .failure(error):
+                completion(nil, error)
+            }
+        }
+    }
+
+    /**
+     Get active flash sale
+     - GET /api/flash-sales/active
+     - Retrieve the currently active flash sale campaign, countdown metadata, and discounted items.
+     - returns: RequestBuilder<ApiFlashSalesActiveGet200Response> 
+     */
+    open class func apiFlashSalesActiveGetWithRequestBuilder() -> RequestBuilder<ApiFlashSalesActiveGet200Response> {
+        let localVariablePath = "/api/flash-sales/active"
+        let localVariableURLString = AuraApiSDKAPI.basePath + localVariablePath
+        let localVariableParameters: [String: Any]? = nil
+
+        let localVariableUrlComponents = URLComponents(string: localVariableURLString)
+
+        let localVariableNillableHeaders: [String: Any?] = [
+            :
+        ]
+
+        let localVariableHeaderParameters = APIHelper.rejectNilHeaders(localVariableNillableHeaders)
+
+        let localVariableRequestBuilder: RequestBuilder<ApiFlashSalesActiveGet200Response>.Type = AuraApiSDKAPI.requestBuilderFactory.getBuilder()
+
+        return localVariableRequestBuilder.init(method: "GET", URLString: (localVariableUrlComponents?.string ?? localVariableURLString), parameters: localVariableParameters, headers: localVariableHeaderParameters, requiresAuthentication: false)
+    }
+
+    /**
+     Track guest order
+     
+     - parameter apiOrdersTrackPostRequest: (body)  (optional)
+     - parameter apiResponseQueue: The queue on which api response is dispatched.
+     - parameter completion: completion handler to receive the data and the error objects
+     */
+    @discardableResult
+    open class func apiOrdersTrackPost(apiOrdersTrackPostRequest: ApiOrdersTrackPostRequest? = nil, apiResponseQueue: DispatchQueue = AuraApiSDKAPI.apiResponseQueue, completion: @escaping ((_ data: ApiOrdersTrackPost200Response?, _ error: Error?) -> Void)) -> RequestTask {
+        return apiOrdersTrackPostWithRequestBuilder(apiOrdersTrackPostRequest: apiOrdersTrackPostRequest).execute(apiResponseQueue) { result in
+            switch result {
+            case let .success(response):
+                completion(response.body, nil)
+            case let .failure(error):
+                completion(nil, error)
+            }
+        }
+    }
+
+    /**
+     Track guest order
+     - POST /api/orders/track
+     - Look up sanitized order status and line items for a guest order by order_id and matching email.
+     - parameter apiOrdersTrackPostRequest: (body)  (optional)
+     - returns: RequestBuilder<ApiOrdersTrackPost200Response> 
+     */
+    open class func apiOrdersTrackPostWithRequestBuilder(apiOrdersTrackPostRequest: ApiOrdersTrackPostRequest? = nil) -> RequestBuilder<ApiOrdersTrackPost200Response> {
+        let localVariablePath = "/api/orders/track"
+        let localVariableURLString = AuraApiSDKAPI.basePath + localVariablePath
+        let localVariableParameters = JSONEncodingHelper.encodingParameters(forEncodableObject: apiOrdersTrackPostRequest)
+
+        let localVariableUrlComponents = URLComponents(string: localVariableURLString)
+
+        let localVariableNillableHeaders: [String: Any?] = [
+            "Content-Type": "application/json",
+        ]
+
+        let localVariableHeaderParameters = APIHelper.rejectNilHeaders(localVariableNillableHeaders)
+
+        let localVariableRequestBuilder: RequestBuilder<ApiOrdersTrackPost200Response>.Type = AuraApiSDKAPI.requestBuilderFactory.getBuilder()
 
         return localVariableRequestBuilder.init(method: "POST", URLString: (localVariableUrlComponents?.string ?? localVariableURLString), parameters: localVariableParameters, headers: localVariableHeaderParameters, requiresAuthentication: false)
     }
@@ -59,12 +234,15 @@ open class DefaultAPI {
     /**
      List products
      
+     - parameter category: (query)  (optional)
+     - parameter limit: (query)  (optional)
+     - parameter offset: (query)  (optional)
      - parameter apiResponseQueue: The queue on which api response is dispatched.
      - parameter completion: completion handler to receive the data and the error objects
      */
     @discardableResult
-    open class func apiProductsGet(apiResponseQueue: DispatchQueue = AuraApiSDKAPI.apiResponseQueue, completion: @escaping ((_ data: [Product]?, _ error: Error?) -> Void)) -> RequestTask {
-        return apiProductsGetWithRequestBuilder().execute(apiResponseQueue) { result in
+    open class func apiProductsGet(category: String? = nil, limit: Int? = nil, offset: Int? = nil, apiResponseQueue: DispatchQueue = AuraApiSDKAPI.apiResponseQueue, completion: @escaping ((_ data: ApiProductsGet200Response?, _ error: Error?) -> Void)) -> RequestTask {
+        return apiProductsGetWithRequestBuilder(category: category, limit: limit, offset: offset).execute(apiResponseQueue) { result in
             switch result {
             case let .success(response):
                 completion(response.body, nil)
@@ -77,11 +255,66 @@ open class DefaultAPI {
     /**
      List products
      - GET /api/products
-     - Get all products
-     - returns: RequestBuilder<[Product]> 
+     - List published products, optionally filtered by category slug with pagination.
+     - parameter category: (query)  (optional)
+     - parameter limit: (query)  (optional)
+     - parameter offset: (query)  (optional)
+     - returns: RequestBuilder<ApiProductsGet200Response> 
      */
-    open class func apiProductsGetWithRequestBuilder() -> RequestBuilder<[Product]> {
+    open class func apiProductsGetWithRequestBuilder(category: String? = nil, limit: Int? = nil, offset: Int? = nil) -> RequestBuilder<ApiProductsGet200Response> {
         let localVariablePath = "/api/products"
+        let localVariableURLString = AuraApiSDKAPI.basePath + localVariablePath
+        let localVariableParameters: [String: Any]? = nil
+
+        var localVariableUrlComponents = URLComponents(string: localVariableURLString)
+        localVariableUrlComponents?.queryItems = APIHelper.mapValuesToQueryItems([
+            "category": (wrappedValue: category?.encodeToJSON(), isExplode: true),
+            "limit": (wrappedValue: limit?.encodeToJSON(), isExplode: true),
+            "offset": (wrappedValue: offset?.encodeToJSON(), isExplode: true),
+        ])
+
+        let localVariableNillableHeaders: [String: Any?] = [
+            :
+        ]
+
+        let localVariableHeaderParameters = APIHelper.rejectNilHeaders(localVariableNillableHeaders)
+
+        let localVariableRequestBuilder: RequestBuilder<ApiProductsGet200Response>.Type = AuraApiSDKAPI.requestBuilderFactory.getBuilder()
+
+        return localVariableRequestBuilder.init(method: "GET", URLString: (localVariableUrlComponents?.string ?? localVariableURLString), parameters: localVariableParameters, headers: localVariableHeaderParameters, requiresAuthentication: false)
+    }
+
+    /**
+     Get product detail
+     
+     - parameter slug: (path)  
+     - parameter apiResponseQueue: The queue on which api response is dispatched.
+     - parameter completion: completion handler to receive the data and the error objects
+     */
+    @discardableResult
+    open class func apiProductsSlugGet(slug: String, apiResponseQueue: DispatchQueue = AuraApiSDKAPI.apiResponseQueue, completion: @escaping ((_ data: ApiProductsSlugGet200Response?, _ error: Error?) -> Void)) -> RequestTask {
+        return apiProductsSlugGetWithRequestBuilder(slug: slug).execute(apiResponseQueue) { result in
+            switch result {
+            case let .success(response):
+                completion(response.body, nil)
+            case let .failure(error):
+                completion(nil, error)
+            }
+        }
+    }
+
+    /**
+     Get product detail
+     - GET /api/products/{slug}
+     - Fetch a single published product and its variations by slug or ID.
+     - parameter slug: (path)  
+     - returns: RequestBuilder<ApiProductsSlugGet200Response> 
+     */
+    open class func apiProductsSlugGetWithRequestBuilder(slug: String) -> RequestBuilder<ApiProductsSlugGet200Response> {
+        var localVariablePath = "/api/products/{slug}"
+        let slugPreEscape = "\(APIHelper.mapValueToPathItem(slug))"
+        let slugPostEscape = slugPreEscape.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
+        localVariablePath = localVariablePath.replacingOccurrences(of: "{slug}", with: slugPostEscape, options: .literal, range: nil)
         let localVariableURLString = AuraApiSDKAPI.basePath + localVariablePath
         let localVariableParameters: [String: Any]? = nil
 
@@ -93,7 +326,7 @@ open class DefaultAPI {
 
         let localVariableHeaderParameters = APIHelper.rejectNilHeaders(localVariableNillableHeaders)
 
-        let localVariableRequestBuilder: RequestBuilder<[Product]>.Type = AuraApiSDKAPI.requestBuilderFactory.getBuilder()
+        let localVariableRequestBuilder: RequestBuilder<ApiProductsSlugGet200Response>.Type = AuraApiSDKAPI.requestBuilderFactory.getBuilder()
 
         return localVariableRequestBuilder.init(method: "GET", URLString: (localVariableUrlComponents?.string ?? localVariableURLString), parameters: localVariableParameters, headers: localVariableHeaderParameters, requiresAuthentication: false)
     }

@@ -13,16 +13,19 @@ import AnyCodable
 public struct CheckoutItemsInner: Codable, JSONEncodable, Hashable {
 
     public static let quantityRule = NumericRule<Int>(minimum: 0, exclusiveMinimum: true, maximum: nil, exclusiveMaximum: false, multipleOf: nil)
-    public var variationId: UUID
+    public var variationId: String?
+    public var id: String?
     public var quantity: Int
 
-    public init(variationId: UUID, quantity: Int) {
+    public init(variationId: String? = nil, id: String? = nil, quantity: Int) {
         self.variationId = variationId
+        self.id = id
         self.quantity = quantity
     }
 
     public enum CodingKeys: String, CodingKey, CaseIterable {
         case variationId = "variation_id"
+        case id
         case quantity
     }
 
@@ -30,8 +33,12 @@ public struct CheckoutItemsInner: Codable, JSONEncodable, Hashable {
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(variationId, forKey: .variationId)
+        try container.encodeIfPresent(variationId, forKey: .variationId)
+        try container.encodeIfPresent(id, forKey: .id)
         try container.encode(quantity, forKey: .quantity)
     }
 }
 
+
+@available(iOS 13, tvOS 13, watchOS 6, macOS 10.15, *)
+extension CheckoutItemsInner: Identifiable {}
