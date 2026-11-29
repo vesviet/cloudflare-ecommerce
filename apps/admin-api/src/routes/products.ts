@@ -6,9 +6,11 @@ import { zValidator } from '@hono/zod-validator';
 import { productFormSchema, DEFAULT_LOCATION_ID } from '@ecommerce/contract';
 import { ProductService, CacheService, InventoryRepository } from '@ecommerce/core-services';
 import { requireRole } from '../middleware/auth';
+import { createAuditMiddleware } from '../middleware/audit';
 import { buildUploadKey } from './uploadKey';
 
-const products = new Hono<{ Bindings: Bindings }>();
+const products = new Hono<{ Bindings: Bindings; Variables: any }>();
+products.use('*', createAuditMiddleware('product'));
 
 // Form-encoded decimals: cents must be a finite non-negative integer.
 const parseMoneyCents = (raw: unknown, fallback = 0): number | null => {
@@ -23,6 +25,13 @@ products.get('/products', async (c) => {
     const db = createDb(c.env.DB);
     const limit = Math.min(Math.max(parseInt(c.req.query('limit') || '100', 10) || 100, 1), 200);
     const offset = Math.max(parseInt(c.req.query('offset') || '0', 10) || 0, 0);
+    const locationId = c.req.query('location_id') || DEFAULT_LOCATION_ID;
+    const productStockSubquery = locationId === 'all'
+      ? sql`COALESCE((SELECT SUM(stock_quantity) FROM inventory_levels il WHERE il.product_id = p.id), 0)`
+      : sql`COALESCE((SELECT stock_quantity FROM inventory_levels il WHERE il.product_id = p.id AND il.location_id = ${locationId} LIMIT 1), 0)`;
+    const variationStockSubquery = locationId === 'all'
+      ? sql`COALESCE((SELECT SUM(stock_quantity) FROM inventory_levels vil WHERE vil.product_id = v.id), 0)`
+      : sql`COALESCE((SELECT stock_quantity FROM inventory_levels vil WHERE vil.product_id = v.id AND vil.location_id = ${locationId} LIMIT 1), 0)`;
     // Rewritten query to fetch data from the new relational schema
     // Note: SQLite JSON functions are used to aggregate the related items
     const results = await db.all<any>(sql`
@@ -44,14 +53,12 @@ products.get('/products', async (c) => {
         (
           SELECT price FROM price_list_items pli WHERE pli.product_id = p.id AND pli.price_list_id = (SELECT id FROM price_lists WHERE type = 'base' LIMIT 1) LIMIT 1
         ) as regular_price,
-        (
-          SELECT stock_quantity FROM inventory_levels il WHERE il.product_id = p.id LIMIT 1
-        ) as stock_quantity,
+        ${productStockSubquery} as stock_quantity,
         (
           SELECT CASE WHEN COUNT(v.id) > 0 THEN json_group_array(json_object(
             'id', v.id, 'sku', v.sku, 
             'regular_price', (SELECT price FROM price_list_items vpli WHERE vpli.product_id = v.id AND vpli.price_list_id = (SELECT id FROM price_lists WHERE type = 'base' LIMIT 1) LIMIT 1),
-            'stock', (SELECT stock_quantity FROM inventory_levels vil WHERE vil.product_id = v.id LIMIT 1),
+            'stock', ${variationStockSubquery},
             'is_purchasable', v.is_purchasable,
             'attributes', v.attributes_json
           )) ELSE '[]' END 
@@ -159,6 +166,13 @@ products.get('/products/:id', async (c) => {
   const productId = c.req.param('id');
   try {
     const db = createDb(c.env.DB);
+    const locationId = c.req.query('location_id') || DEFAULT_LOCATION_ID;
+    const productStockSubquery = locationId === 'all'
+      ? sql`COALESCE((SELECT SUM(stock_quantity) FROM inventory_levels il WHERE il.product_id = p.id), 0)`
+      : sql`COALESCE((SELECT stock_quantity FROM inventory_levels il WHERE il.product_id = p.id AND il.location_id = ${locationId} LIMIT 1), 0)`;
+    const variationStockSubquery = locationId === 'all'
+      ? sql`COALESCE((SELECT SUM(stock_quantity) FROM inventory_levels vil WHERE vil.product_id = v.id), 0)`
+      : sql`COALESCE((SELECT stock_quantity FROM inventory_levels vil WHERE vil.product_id = v.id AND vil.location_id = ${locationId} LIMIT 1), 0)`;
     const results = await db.all<any>(sql`
       SELECT 
         p.id, p.slug, p.sku, p.title, p.description, p.type, p.status, p.is_purchasable, p.attributes_json,
@@ -178,14 +192,12 @@ products.get('/products/:id', async (c) => {
         (
           SELECT price FROM price_list_items pli WHERE pli.product_id = p.id AND pli.price_list_id = (SELECT id FROM price_lists WHERE type = 'base' LIMIT 1) LIMIT 1
         ) as regular_price,
-        (
-          SELECT stock_quantity FROM inventory_levels il WHERE il.product_id = p.id LIMIT 1
-        ) as stock_quantity,
+        ${productStockSubquery} as stock_quantity,
         (
           SELECT CASE WHEN COUNT(v.id) > 0 THEN json_group_array(json_object(
             'id', v.id, 'sku', v.sku, 
             'regular_price', (SELECT price FROM price_list_items vpli WHERE vpli.product_id = v.id AND vpli.price_list_id = (SELECT id FROM price_lists WHERE type = 'base' LIMIT 1) LIMIT 1),
-            'stock', (SELECT stock_quantity FROM inventory_levels vil WHERE vil.product_id = v.id LIMIT 1),
+            'stock', ${variationStockSubquery},
             'is_purchasable', v.is_purchasable,
             'attributes', v.attributes_json
           )) ELSE '[]' END 
@@ -285,9 +297,19 @@ products.post('/products', requireRole(['superadmin', 'manager', 'editor']), zVa
       width: body['width'] ? parseFloat(body['width'] as string) : null,
       height: body['height'] ? parseFloat(body['height'] as string) : null,
       primary_category_id: (body['primary_category_id'] as string) || null,
+      status: typeof body['status'] === 'string' && body['status'] ? body['status'] : undefined,
       variations,
       imageUrls,
       locationId: DEFAULT_LOCATION_ID,
+    });
+
+    c.set('auditLogData', {
+      entity_type: 'product',
+      entity_id: productId,
+      action: 'created',
+      diff_json: { sku: body['sku'] || null, status: body['status'] || 'published' },
+      method: c.req.method,
+      path: c.req.path,
     });
 
     if (batchQueries.length > 0) {
@@ -388,9 +410,19 @@ products.put('/products/:id', requireRole(['superadmin', 'manager', 'editor']), 
       width: body['width'] ? parseFloat(body['width'] as string) : null,
       height: body['height'] ? parseFloat(body['height'] as string) : null,
       primary_category_id: (body['primary_category_id'] as string) || null,
+      status: typeof body['status'] === 'string' && body['status'] ? body['status'] : undefined,
       variations,
       imageUrls: finalImageUrls,
       locationId: DEFAULT_LOCATION_ID,
+    });
+
+    c.set('auditLogData', {
+      entity_type: 'product',
+      entity_id: productId,
+      action: 'updated',
+      diff_json: { sku: body['sku'] || null, status: body['status'] || undefined },
+      method: c.req.method,
+      path: c.req.path,
     });
 
     if (batchQueries.length > 0) {
@@ -449,6 +481,15 @@ products.delete('/products/:id', requireRole(['superadmin', 'manager']), async (
     }
     c.executionCtx.waitUntil(CacheService.invalidateProductCache(c.env, productId));
     c.executionCtx.waitUntil(InventoryRepository.invalidateCache(c.env, productId, DEFAULT_LOCATION_ID));
+
+    c.set('auditLogData', {
+      entity_type: 'product',
+      entity_id: productId,
+      action: 'deleted',
+      diff_json: { slug: existingProduct.slug || null },
+      method: c.req.method,
+      path: c.req.path,
+    });
 
     return c.json({ success: true, message: 'Product soft-deleted successfully' });
   } catch (err: any) {

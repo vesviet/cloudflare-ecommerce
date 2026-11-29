@@ -30,11 +30,13 @@ registry.register('RMA', RMASchema);
 registry.registerPath({
   method: 'get',
   path: '/api/products',
-  description: 'List published products, optionally filtered by category slug.',
+  description: 'List published products, optionally filtered by category slug with pagination.',
   summary: 'List products',
   request: {
     query: z.object({
       category: z.string().optional(),
+      limit: z.coerce.number().int().min(1).max(100).optional(),
+      offset: z.coerce.number().int().min(0).optional(),
     }),
   },
   responses: {

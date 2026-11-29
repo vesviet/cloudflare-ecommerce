@@ -78,13 +78,20 @@ describe('CacheService', () => {
   });
 
   describe('Product Invalidation', () => {
-    it('deletes item cache and increments generation', async () => {
-      mockKV.get.mockResolvedValue('1'); // Current generation
-      
+    it('deletes item cache and writes unique atomic generation token without read-modify-write', async () => {
       await CacheService.invalidateProductCache(env, 'test-slug');
-      
+
       expect(mockKV.delete).toHaveBeenCalledWith('catalog:item:test-slug');
-      expect(mockKV.put).toHaveBeenCalledWith('catalog_generation', '2');
+      expect(mockKV.get).not.toHaveBeenCalled();
+      expect(mockKV.put).toHaveBeenCalledWith('catalog_generation', expect.stringMatching(/^[a-z0-9]+-[a-f0-9]{6}$/));
+    });
+
+    it('generates distinct tokens across concurrent atomic bumps', async () => {
+      const [t1, t2] = await Promise.all([
+        CacheService.bumpGenerationAtomic(env),
+        CacheService.bumpGenerationAtomic(env),
+      ]);
+      expect(t1).not.toBe(t2);
     });
   });
 });

@@ -27,6 +27,14 @@ export class CacheService {
     return next;
   }
 
+  /** Race-free cache generation bump using a unique token (no read-modify-write). */
+  static async bumpGenerationAtomic(env: CacheBindings): Promise<string> {
+    if (!env.CACHE_KV) return '1';
+    const token = `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 6)}`;
+    await env.CACHE_KV.put(this.GENERATION_KEY, token);
+    return token;
+  }
+
   /**
    * Generates a cache key for a specific item.
    * Item caches do not use generation tagging since they can be deleted directly.
@@ -82,7 +90,7 @@ export class CacheService {
     if (!env.CACHE_KV) return;
     await Promise.all([
       env.CACHE_KV.delete(this.getItemKey(slug)),
-      this.incrementGeneration(env),
+      this.bumpGenerationAtomic(env),
     ]);
   }
 }

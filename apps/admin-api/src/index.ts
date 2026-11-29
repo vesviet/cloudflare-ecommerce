@@ -25,6 +25,12 @@ import { adminAuth, type Env } from './middleware/auth';
 
 const app = new Hono<Env>().basePath('/api');
 
+app.use('*', async (c, next) => {
+  const reqId = c.req.header('x-request-id') || crypto.randomUUID();
+  await next();
+  c.header('X-Request-Id', reqId);
+});
+
 // 1. Enable CORS for Frontend cross-origin requests
 app.use('*', cors({
   origin: (origin, c) => {
@@ -85,6 +91,13 @@ export default {
             error_message: "Dead Letter Queue: Max retries exceeded",
           })
           .onConflictDoNothing();
+
+        console.error(JSON.stringify({
+          event: 'dlq_message_captured',
+          queue: batch.queue,
+          message_id: msg.id,
+          ts: new Date().toISOString(),
+        }));
 
         msg.ack();
       } catch (err) {

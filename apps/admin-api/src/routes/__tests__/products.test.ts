@@ -168,4 +168,24 @@ describe('Admin API: Products Controller', () => {
     expect(data.data.id).toBe('prod_1');
     expect(data.data.images).toEqual([{ url: '/media/products/img1.jpg', alt_text: 'Product Image' }]);
   });
+
+  it('POST /products: forwards explicit status field to ProductService', async () => {
+    const { ProductService } = await import('@ecommerce/core-services');
+    const formData = new FormData();
+    formData.append('name', 'Draft Sofa');
+    formData.append('sku', 'DRAFT-01');
+    formData.append('type', 'simple');
+    formData.append('status', 'draft');
+
+    const res = await products.request('/products', {
+      method: 'POST',
+      body: formData,
+    }, mockEnv, mockCtx as any);
+
+    expect(res.status).toBe(200);
+    expect(ProductService.prepareUpsertProduct).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ status: 'draft' })
+    );
+  });
 });

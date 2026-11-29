@@ -136,6 +136,12 @@ async function dispatchAbandonedCartEmail(
 
 const app = new Hono<{ Bindings: Bindings }>()
 
+app.use('*', async (c, next) => {
+  const reqId = c.req.header('x-request-id') || crypto.randomUUID()
+  await next()
+  c.header('X-Request-Id', reqId)
+})
+
 // RISK-01 FIX: CORS origins are now configurable via ALLOWED_ORIGINS env binding.
 // In production, set ALLOWED_ORIGINS = "https://aura.store,https://www.aura.store"
 // in wrangler.toml [vars] or via `wrangler secret put ALLOWED_ORIGINS`.

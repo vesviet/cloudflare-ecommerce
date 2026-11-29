@@ -966,6 +966,7 @@ customerApp.delete('/customer/me', async (c) => {
     await db.update(schema.customers)
       .set({
         email: anonEmail,
+        status: 'deleted',
         first_name: null,
         last_name: null,
         phone: null,
@@ -974,6 +975,9 @@ customerApp.delete('/customer/me', async (c) => {
         company_name: null,
         vat_tax_id: null,
         avatar_url: null,
+        stripe_customer_id: null,
+        last_login_ip: null,
+        note: null,
         password_hash: null,
         two_factor_secret: null,
         two_factor_enabled: 0,
@@ -987,6 +991,25 @@ customerApp.delete('/customer/me', async (c) => {
       .where(eq(schema.customers.id, customerId));
 
     await db.delete(schema.customerAddresses).where(eq(schema.customerAddresses.customer_id, customerId));
+    await db.delete(schema.sessions).where(eq(schema.sessions.customer_id, customerId));
+    await db.delete(schema.wishlists).where(eq(schema.wishlists.customer_id, customerId));
+    await db.delete(schema.carts).where(
+      and(
+        eq(schema.carts.customer_id, customerId),
+        sql`(${schema.carts.status} IS NULL OR ${schema.carts.status} != 'converted')`
+      )
+    );
+    if (customer.email) {
+      await db.delete(schema.newsletterSubscribers).where(eq(schema.newsletterSubscribers.email, customer.email));
+    }
+    await db.update(schema.orders)
+      .set({
+        guest_email: null,
+        shipping_address_json: null,
+        billing_address_json: null,
+        updated_at: sql`CURRENT_TIMESTAMP`,
+      })
+      .where(eq(schema.orders.customer_id, customerId));
 
     deleteCookie(c, 'aura_token', { path: '/' });
     return c.json({ success: true, message: 'Tài khoản đã được xoá và dữ liệu cá nhân được ẩn danh hoá.' });

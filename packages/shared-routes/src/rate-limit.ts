@@ -19,10 +19,21 @@ type RateLimitOptions = {
 const warnedBindings = new Set<string>();
 
 /**
- * Falls back to the client IP so unauthenticated routes still get a bucket.
+ * Resolves the client IP safely: trusts CF-Connecting-IP on Cloudflare edge,
+ * ignores spoofable X-Forwarded-For in production, and parses first hop in dev/tests.
  */
-export const clientIp = (c: Context<any>): string =>
-  c.req.header('CF-Connecting-IP') || c.req.header('X-Forwarded-For') || 'unknown-ip';
+export const clientIp = (c: Context<any>): string => {
+  const cfIp = c.req.header('CF-Connecting-IP')?.trim();
+  if (cfIp) return cfIp;
+
+  if ((c.env as { ENVIRONMENT?: string } | undefined)?.ENVIRONMENT === 'production') {
+    return 'unknown-ip';
+  }
+
+  const xff = c.req.header('X-Forwarded-For');
+  const firstHop = xff?.split(',')[0]?.trim();
+  return firstHop || 'unknown-ip';
+};
 
 /**
  * Rate limits a route using a Cloudflare rate limiting binding.

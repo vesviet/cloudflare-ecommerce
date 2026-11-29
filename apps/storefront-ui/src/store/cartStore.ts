@@ -82,9 +82,9 @@ export const useCartStore = create<CartState>()(
         if (!coupon) return 0;
         const subtotal = get().getCartSubtotal();
         if (coupon.type === 'percent') {
-          return Math.floor(subtotal * (coupon.value / 100));
+          return Math.min(subtotal, Math.round(subtotal * (coupon.value / 100)));
         } else if (coupon.type === 'fixed') {
-          return coupon.value; // Assuming value is in cents
+          return Math.min(subtotal, Math.max(0, Math.round(coupon.value)));
         }
         return 0; // freeship handled separately in checkout
       },

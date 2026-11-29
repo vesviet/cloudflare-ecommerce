@@ -466,7 +466,7 @@ export const openApiDocument = {
   "paths": {
     "/api/products": {
       "get": {
-        "description": "List published products, optionally filtered by category slug.",
+        "description": "List published products, optionally filtered by category slug with pagination.",
         "summary": "List products",
         "parameters": [
           {
@@ -475,6 +475,26 @@ export const openApiDocument = {
             },
             "required": false,
             "name": "category",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "nullable": true,
+              "minimum": 0
+            },
+            "required": false,
+            "name": "offset",
             "in": "query"
           }
         ],

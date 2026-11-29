@@ -238,7 +238,7 @@ export class WebhookProcessor {
       if (paymentIntentId) {
         const order = await db.select().from(schema.orders).where(eq(schema.orders.payment_intent_id, paymentIntentId)).get()
         
-        if (order && ['pending_payment', 'processing', 'completed'].includes(order.status || '')) {
+        if (order && ['pending_payment', 'processing', 'shipped', 'completed'].includes(order.status || '')) {
           const success = await OrderService.refundOrderAndRestock(db, env, order.id, order.status as string)
 
           if (success) {

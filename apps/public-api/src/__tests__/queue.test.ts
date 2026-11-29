@@ -113,4 +113,16 @@ describe('Public API Queue Consumers & Cart Recovery Enqueueing', () => {
 
     expect(queueSend).toHaveBeenCalledWith({ cartId: 'cart-cron-1', customerId: 'cust-cron-1' });
   });
+
+  it('generates and echoes X-Request-Id correlation header on HTTP responses', async () => {
+    const resGenerated = await worker.fetch(new Request('https://api-shop.tanhdev.com/'), { DB: {} } as any);
+    expect(resGenerated.status).toBe(200);
+    expect(resGenerated.headers.get('X-Request-Id')).toBeTruthy();
+
+    const resEchoed = await worker.fetch(
+      new Request('https://api-shop.tanhdev.com/', { headers: { 'x-request-id': 'req-trace-abc' } }),
+      { DB: {} } as any
+    );
+    expect(resEchoed.headers.get('X-Request-Id')).toBe('req-trace-abc');
+  });
 });

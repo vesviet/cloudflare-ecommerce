@@ -85,5 +85,43 @@ describe('ProductService', () => {
       expect(queries.length).toBeGreaterThan(0);
       expect(mockDb.select).not.toHaveBeenCalled();
     });
+
+    it('preserves explicit draft status on create and updates status when passed', async () => {
+      const insertedPayloads: any[] = [];
+      const updatedPayloads: any[] = [];
+      const mockDb = {
+        select: vi.fn().mockReturnThis(),
+        from: vi.fn().mockReturnThis(),
+        where: vi.fn().mockResolvedValue([]),
+        insert: vi.fn().mockReturnValue({
+          values: vi.fn((vals: any) => {
+            insertedPayloads.push(vals);
+            return vals;
+          }),
+        }),
+        update: vi.fn().mockReturnValue({
+          set: vi.fn((vals: any) => {
+            updatedPayloads.push(vals);
+            return { where: vi.fn(() => vals) };
+          }),
+        }),
+        delete: vi.fn().mockReturnValue({ where: vi.fn() }),
+      };
+
+      await ProductService.prepareUpsertProduct(mockDb, {
+        isUpdate: false,
+        productId: 'prod_draft',
+        name: 'Draft Item',
+        status: 'draft',
+      });
+      expect(insertedPayloads[0]?.status).toBe('draft');
+
+      await ProductService.prepareUpsertProduct(mockDb, {
+        isUpdate: true,
+        productId: 'prod_draft',
+        status: 'archived',
+      });
+      expect(updatedPayloads[0]?.status).toBe('archived');
+    });
   });
 });

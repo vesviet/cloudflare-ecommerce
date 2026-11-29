@@ -279,6 +279,6 @@
       "progress": "Authored operator cutover and rollback runbook in plan/runbook-debt-022-opennext-migration.md; storefront-ui upgraded to Next 16.4.6 and browser apiFetch switched to same-origin credentialed /api paths. Live Pages -> Workers domain cutover gated on maintainer execution."
     }
   ],
-  "last_reviewed_at": "2026-11-28T21:20:00+07:00",
+  "last_reviewed_at": "2026-11-29T07:55:00+07:00",
   "reviewed_by": "Agent Coordinator & Technical Lead"
 }

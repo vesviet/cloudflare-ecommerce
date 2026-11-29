@@ -56,6 +56,7 @@ export class ProductService {
     height?: number | null;
     imageUrls?: string[];
     primary_category_id?: string | null;
+    status?: string;
     variations?: any[];
     locationId?: string;
   }) {
@@ -82,7 +83,7 @@ export class ProductService {
           sku: params.sku || null,
           title: params.name,
           description: null,
-          status: 'published',
+          status: params.status || 'published',
           type: type || 'simple',
           weight: type === 'simple' ? params.weight : null,
           length: type === 'simple' ? params.length : null,
@@ -101,6 +102,7 @@ export class ProductService {
       if (params.width !== undefined && type === 'simple') updateData.width = params.width;
       if (params.height !== undefined && type === 'simple') updateData.height = params.height;
       if (params.primary_category_id !== undefined) updateData.primary_category_id = primaryCategoryId;
+      if (params.status !== undefined) updateData.status = params.status;
       
       batchQueries.push(
         db.update(schema.products).set(updateData).where(eq(schema.products.id, productId))
