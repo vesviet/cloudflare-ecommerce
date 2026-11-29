@@ -12,7 +12,8 @@ export async function apiFetch<T = unknown>(path: string, options: {
   headers?: Record<string, string>;
   credentials?: RequestCredentials;
 } = {}): Promise<T> {
-  const url = path.startsWith('http') ? path : `${API_BASE}${path}`;
+  const isBrowserSameOrigin = typeof window !== 'undefined' && path.startsWith('/api/');
+  const url = path.startsWith('http') ? path : (isBrowserSameOrigin ? path : `${API_BASE}${path}`);
   const headers: Record<string, string> = { ...(options.headers || {}) };
   let body: BodyInit | undefined;
   if (options.body !== undefined) {
@@ -23,7 +24,7 @@ export async function apiFetch<T = unknown>(path: string, options: {
     method: options.method || (body ? 'POST' : 'GET'),
     headers,
     body,
-    credentials: options.credentials,
+    credentials: options.credentials ?? 'include',
   });
   return (await res.json().catch(() => null)) as T;
 }

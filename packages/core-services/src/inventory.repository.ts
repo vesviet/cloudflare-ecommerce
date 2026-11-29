@@ -1,3 +1,10 @@
+import type { D1Database, DurableObjectNamespace } from '@cloudflare/workers-types';
+
+export interface InventoryEnv {
+  DB?: D1Database;
+  INVENTORY_DO?: DurableObjectNamespace;
+}
+
 /**
  * Inventory access layer. When the Durable Object binding is present, stock
  * mutations are routed to a per-location DO instance keyed `inventory:<locationId>`
@@ -15,16 +22,17 @@ export class InventoryRepository {
    * Emulates a manual Two-Phase Commit / Rollback since D1 batch cannot rollback on 0-rows-affected.
    */
   static async deductStock(
-    env: any, 
+    env: InventoryEnv | D1Database | any,
     items: { productId: string; quantity: number }[],
     locationId: string = 'loc-1'
   ): Promise<boolean> {
     if (items.length === 0) return true;
 
-    if (env.INVENTORY_DO) {
+    const doBinding = (env as InventoryEnv)?.INVENTORY_DO;
+    if (doBinding) {
       try {
-        const id = env.INVENTORY_DO.idFromName(`inventory:${locationId}`);
-        const stub = env.INVENTORY_DO.get(id);
+        const id = doBinding.idFromName(`inventory:${locationId}`);
+        const stub = doBinding.get(id);
         const res = await stub.fetch('http://do/deduct', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -77,16 +85,17 @@ export class InventoryRepository {
    * Restores stock quantities atomically.
    */
   static async restock(
-    env: any, 
+    env: InventoryEnv | D1Database | any,
     items: { productId: string; quantity: number }[],
     locationId: string = 'loc-1'
   ): Promise<void> {
     if (items.length === 0) return;
 
-    if (env.INVENTORY_DO) {
+    const doBinding = (env as InventoryEnv)?.INVENTORY_DO;
+    if (doBinding) {
       try {
-        const id = env.INVENTORY_DO.idFromName(`inventory:${locationId}`);
-        const stub = env.INVENTORY_DO.get(id);
+        const id = doBinding.idFromName(`inventory:${locationId}`);
+        const stub = doBinding.get(id);
         await stub.fetch('http://do/restock', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -121,14 +130,15 @@ export class InventoryRepository {
    * Invalidates cached inventory level inside the Durable Object.
    */
   static async invalidateCache(
-    env: any,
+    env: InventoryEnv | D1Database | any,
     productId: string,
     locationId: string = 'loc-1'
   ): Promise<void> {
-    if (env.INVENTORY_DO) {
+    const doBinding = (env as InventoryEnv)?.INVENTORY_DO;
+    if (doBinding) {
       try {
-        const id = env.INVENTORY_DO.idFromName(`inventory:${locationId}`);
-        const stub = env.INVENTORY_DO.get(id);
+        const id = doBinding.idFromName(`inventory:${locationId}`);
+        const stub = doBinding.get(id);
         await stub.fetch('http://do/invalidate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

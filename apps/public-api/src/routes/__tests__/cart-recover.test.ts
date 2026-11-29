@@ -5,6 +5,7 @@ import { describe, it, expect, vi } from 'vitest';
 // package surface this route actually uses.
 vi.mock('@ecommerce/core-services', () => ({
   PromotionEngine: { evaluate: vi.fn() },
+  PriceResolutionService: { resolveBaseAndSalePrices: vi.fn().mockResolvedValue(new Map()) },
   CartService: { syncCart: vi.fn() },
   localSchema: { promotions: {} },
 }));

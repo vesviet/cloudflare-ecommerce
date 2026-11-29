@@ -39,7 +39,12 @@ vi.mock('@ecommerce/core-services', () => {
     },
     FlashSaleService: {
       getActiveFlashPricing: vi.fn().mockResolvedValue(new Map()),
-    }
+    },
+    PriceResolutionService: {
+      resolveEffectivePrices: vi.fn().mockResolvedValue(new Map([
+        ['var-1', { basePrice: 250000, salePrice: null, effectivePrice: 250000, source: 'base_list' }]
+      ])),
+    },
   };
 });
 
@@ -474,8 +479,8 @@ describe('Checkout API Unit Tests', () => {
     expect(data.success).toBe(false);
   });
 
-  it('Pricing: /validate-prices queries only base price lists via innerJoin', async () => {
-    const { eq } = await import('drizzle-orm');
+  it('Pricing: /validate-prices delegates to PriceResolutionService.resolveEffectivePrices', async () => {
+    const { PriceResolutionService } = await import('@ecommerce/core-services');
     vi.clearAllMocks();
     const res = await checkout.request('/validate-prices', {
       method: 'POST',
@@ -489,6 +494,6 @@ describe('Checkout API Unit Tests', () => {
     const data = await res.json() as any;
     expect(data.success).toBe(true);
     expect(data.updates).toEqual([{ id: 'var-1', price: 250000, changed: false }]);
-    expect(eq).toHaveBeenCalledWith('type', 'base');
+    expect(PriceResolutionService.resolveEffectivePrices).toHaveBeenCalledWith(expect.anything(), ['var-1', 'prod-1']);
   });
 });

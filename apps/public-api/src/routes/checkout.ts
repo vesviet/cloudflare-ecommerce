@@ -4,7 +4,7 @@ import { and, eq, lt, inArray } from 'drizzle-orm'
 import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
 import { CheckoutSchema, DEFAULT_LOCATION_ID } from '@ecommerce/contract'
-import { InventoryService, PaymentService, OrderService, FlashSaleService } from '@ecommerce/core-services'
+import { InventoryService, PaymentService, OrderService, FlashSaleService, PriceResolutionService } from '@ecommerce/core-services'
 import { rateLimit, clientIp, resolveOptionalCustomer, type RateLimiter } from '@ecommerce/shared-routes'
 import { verifyTurnstile } from '../utils/turnstile'
 import { getSetting } from '../utils/settingsCache'
@@ -56,26 +56,14 @@ checkout.post('/validate-prices', zValidator('json', ValidatePricesSchema), asyn
     // Collect all variation_ids and product_ids to query in one batch
     const allIds = [...new Set(items.flatMap(i => [i.id, i.product_id]))]
 
-    // Batch fetch base-list prices from price_list_items (ignores VIP/wholesale/inactive lists)
-    const priceRows = await db
-      .select({
-        product_id: schema.priceListItems.product_id,
-        price: schema.priceListItems.price,
-      })
-      .from(schema.priceListItems)
-      .innerJoin(schema.priceLists, eq(schema.priceListItems.price_list_id, schema.priceLists.id))
-      .where(and(
-        inArray(schema.priceListItems.product_id, allIds),
-        eq(schema.priceLists.type, 'base')
-      ))
-      .all()
-
-    const priceMap = new Map(priceRows.map(r => [r.product_id, r.price]))
+    // Resolve effective server prices (Flash Sale -> catalog rule -> sale -> base)
+    const priceMap = await PriceResolutionService.resolveEffectivePrices(db, allIds)
 
     const updates: Array<{ id: string; price: number; changed: boolean }> = []
     for (const item of items) {
       // Look up variation_id first, then fall back to product_id (simple products)
-      const serverPrice = priceMap.get(item.id) ?? priceMap.get(item.product_id)
+      const entry = priceMap.get(item.id) ?? priceMap.get(item.product_id)
+      const serverPrice = entry?.effectivePrice
       if (serverPrice !== undefined && serverPrice !== null) {
         updates.push({ id: item.id, price: serverPrice, changed: false })
       }

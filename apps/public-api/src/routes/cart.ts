@@ -5,7 +5,7 @@ import { schema as dbSchema, verifyJWT } from '@ecommerce/database'
 import { eq, inArray, asc } from 'drizzle-orm'
 import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
-import { PromotionEngine } from '@ecommerce/core-services'
+import { PromotionEngine, PriceResolutionService } from '@ecommerce/core-services'
 
 type Bindings = {
   DB: D1Database
@@ -239,14 +239,7 @@ cart.post('/recover', zValidator('json', RecoverCartSchema), async (c) => {
       .where(inArray(dbSchema.products.id, productIds))
       .all()
 
-    const priceRows = await db
-      .select({
-        product_id: dbSchema.priceListItems.product_id,
-        price: dbSchema.priceListItems.price,
-      })
-      .from(dbSchema.priceListItems)
-      .where(inArray(dbSchema.priceListItems.product_id, productIds))
-      .all()
+    const resolvedPrices = await PriceResolutionService.resolveBaseAndSalePrices(db, productIds)
 
     const assetRows = await db
       .select({
@@ -260,7 +253,10 @@ cart.post('/recover', zValidator('json', RecoverCartSchema), async (c) => {
       .all()
 
     const variationMap = new Map(variations.map((v: any) => [v.id, v]))
-    const priceMap = new Map(priceRows.map((p: any) => [p.product_id, p.price]))
+    const priceMap = new Map<string, number>()
+    for (const [pid, entry] of resolvedPrices.entries()) {
+      priceMap.set(pid, entry.effectivePrice)
+    }
     const imageMap = new Map<string, string>()
     for (const row of assetRows) {
       if (!imageMap.has(row.product_id)) imageMap.set(row.product_id, row.url)

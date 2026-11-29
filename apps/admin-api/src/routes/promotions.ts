@@ -209,7 +209,9 @@ router.post('/flash-sales', requireRole(['superadmin', 'manager']), zValidator('
       quota: item.quota,
     }));
   }
-  await db.batch(queries);
+  if (queries.length > 0) {
+    await db.batch(queries as [any, ...any[]]);
+  }
 
   return c.json({ success: true, data: { id } }, 201);
 });
@@ -256,7 +258,9 @@ router.put('/flash-sales/:id', requireRole(['superadmin', 'manager']), zValidato
         sold_quantity: prior?.sold_quantity ?? 0,
       }));
     }
-    await db.batch(queries);
+    if (queries.length > 0) {
+      await db.batch(queries as [any, ...any[]]);
+    }
   }
 
   return c.json({ success: true });

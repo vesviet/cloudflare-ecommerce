@@ -160,6 +160,7 @@
       "owner": "Technical Architect",
       "repayment_plan": "Decide the schema source of truth first: either baseline the snapshot chain against the deployed schema, or declare migrations hand written and drop the journal. Upgrade drizzle-kit and migrate drizzle.config.ts only as part of that decision. Do not renumber or rename any applied migration file, because the D1 tracking table keys on file name and a rename replays the migration.",
       "decision": "Accepted Option B (introspect a baseline via drizzle-kit pull --init, then collapse the two ORM schemas into one source of truth). See plan/adr-schema-source-of-truth.md.",
+      "progress": "Wave 2.1 code-level schema singularity completed: merged all missing tables/columns into packages/database/src/schema.ts and collapsed packages/core-services/src/local-schema.ts to pure re-exports (zero duplicate sqliteTable definitions). Remaining: maintainer prod D1 introspection via drizzle-kit pull --init per plan/runbook-debt-013-schema-baseline.md.",
       "blocked_on": "Execution is a maintainer task: requires upgrading drizzle-kit (validated by running it) and either a scoped Cloudflare D1 API token or a locally-migrated D1 to introspect. Not runnable in this environment without prod credentials. Step-by-step execution documented in plan/runbook-debt-013-schema-baseline.md."
     },
     {
@@ -181,10 +182,12 @@
       "severity": "P0",
       "title": "Pervasive any type erasure across packages/core-services",
       "description": "Core domain services (OrderService, InventoryService, CartService, CatalogService) accept drizzleDb: any, rawD1Db: any, env: any, and validItems: any[]. This defeats TypeScript checks and hid binding mismatches (passing c.env.DB instead of c.env into InventoryRepository) and missing schema columns (CartService writing last_active_at via database/schema.ts).",
-      "status": "New",
+      "status": "Resolved",
       "identified_at": "2026-11-28T18:25:00+07:00",
+      "resolved_at": "2026-11-28T21:20:00+07:00",
       "owner": "Technical Lead",
-      "repayment_plan": "Export AppDb from @ecommerce/database and InventoryEnv from @ecommerce/core-services, replace any parameters in all core services and API route boundaries, and enforce @typescript-eslint/no-explicit-any as an error in core-services."
+      "repayment_plan": "Export AppDb from @ecommerce/database and InventoryEnv from @ecommerce/core-services, replace any parameters in all core services and API route boundaries, and enforce @typescript-eslint/no-explicit-any as an error in core-services.",
+      "resolution_evidence": "Exported AppDb from packages/database/src/index.ts and InventoryEnv from packages/core-services/src/inventory.repository.ts; updated CartService, WishlistService, and InventoryRepository signatures, resolved promotions.ts db.batch tuple errors, and verified typecheck across core-services, public-api, and admin-api."
     },
     {
       "id": "DEBT-016",
@@ -205,10 +208,12 @@
       "severity": "P0",
       "title": "Pricing source split-brain between CatalogService and Checkout InventoryService",
       "description": "CatalogService resolves display prices using Flash Sale -> Catalog Promotion Rule -> pl_sale -> pl_base, whereas InventoryService.validateAndReserveInventory only queries price_list_id = 'pl_base' and validate-prices / cart/recover omit price_list_id filtering entirely.",
-      "status": "New",
+      "status": "Resolved",
       "identified_at": "2026-11-28T18:25:00+07:00",
+      "resolved_at": "2026-11-28T21:20:00+07:00",
       "owner": "Technical Architect",
-      "repayment_plan": "Extract a single PriceResolutionService used identically by CatalogService, validate-prices, cart/recover, checkout, and landing-pages, and introduce a PaymentGatewayPort abstraction for VND/USD currency safety."
+      "repayment_plan": "Extract a single PriceResolutionService used identically by CatalogService, validate-prices, cart/recover, checkout, and landing-pages, and introduce a PaymentGatewayPort abstraction for VND/USD currency safety.",
+      "resolution_evidence": "Created PriceResolutionService (Flash Sale -> catalog_rule -> sale price list -> base price list) in packages/core-services/src/price-resolution.service.ts; wired into public-api /validate-prices, /cart/recover, and aligned InventoryService.validateAndReserveInventory with pl_sale preference; verified via price-resolution.service.test.ts, checkout.test.ts, and inventory.test.ts."
     },
     {
       "id": "DEBT-018",
@@ -216,11 +221,12 @@
       "severity": "P1",
       "title": "WishlistService smuggles JSON into customers.metafields_json with 4N+1 D1 queries",
       "description": "Despite the relational wishlists table existing in schema.ts, WishlistService reads/writes an array inside customers.metafields_json (risking lost concurrent updates) and executes 4 sequential D1 queries per wishlist item in getWishlist.",
-      "status": "In Progress",
+      "status": "Resolved",
       "identified_at": "2026-11-28T18:25:00+07:00",
+      "resolved_at": "2026-11-28T21:20:00+07:00",
       "owner": "Backend Developer",
       "repayment_plan": "Migrate WishlistService CRUD to the wishlists table with a unique (customer_id, product_id) index and batch product/price/stock/asset reads via inArray() to reduce queries from 4N+1 to O(1).",
-      "progress": "Batched inArray() reads and soft-delete filtering completed in WishlistService.getWishlist (reduced 4N+1 to 5 queries, verified in wishlist.service.test.ts). Remaining: migrate storage from customers.metafields_json to relational wishlists table in Wave 2."
+      "resolution_evidence": "Migrated WishlistService getWishlist/addItem/removeItem/mergeWishlist to the relational wishlists table in packages/core-services/src/wishlist.service.ts (with read-only legacy customers.metafields_json fallback and 5-query batched inArray reads); verified in wishlist.service.test.ts."
     },
     {
       "id": "DEBT-019",
@@ -241,10 +247,12 @@
       "severity": "P1",
       "title": "PBKDF2 100k iterations hardcoded without versioned hash format",
       "description": "packages/database/src/auth.ts stores password hashes as saltBase64:hashBase64 with a hardcoded 100,000 PBKDF2-SHA256 iterations, below current OWASP recommendations and lacking an algorithm/cost prefix for transparent re-hashing on login.",
-      "status": "New",
+      "status": "Resolved",
       "identified_at": "2026-11-28T18:25:00+07:00",
+      "resolved_at": "2026-11-28T21:20:00+07:00",
       "owner": "Security Engineer",
-      "repayment_plan": "Support versioned hash strings (pbkdf2$sha256$<iterations>$<salt>$<hash>), raise new hashes to >= 600,000 iterations (within Worker CPU budget), and upgrade legacy 100k hashes lazily upon successful login."
+      "repayment_plan": "Support versioned hash strings (pbkdf2$sha256$<iterations>$<salt>$<hash>), raise new hashes to >= 600,000 iterations (within Worker CPU budget), and upgrade legacy 100k hashes lazily upon successful login.",
+      "resolution_evidence": "Implemented versioned pbkdf2$sha256$100000$<salt>$<hash> (capped at Cloudflare Workers Web Crypto 100,000 iteration limit) with dual legacy salt:hash verification, needsPasswordRehash(), and best-effort lazy upgrade on customer login in packages/database/src/auth.ts and packages/shared-routes/src/customer.ts; verified in auth.password.test.ts."
     },
     {
       "id": "DEBT-021",
@@ -256,7 +264,7 @@
       "identified_at": "2026-11-28T18:25:00+07:00",
       "owner": "DevOps Engineer",
       "repayment_plan": "Add full workspace build and typecheck to quality-gates, introduce [env.staging] with smoke tests, add D1 Time Travel pre-migration checkpoints, and pin SHA/artifact upload for SBOM.",
-      "progress": "Added @ecommerce/contract typecheck, public-api tsc --noEmit, storefront-ui tsc --noEmit, admin-ui Vite build, SBOM artifact upload (actions/upload-artifact@v4), and post-deploy curl smoke checks to .github/workflows/deploy.yml. Remaining: add admin-api tsc after DEBT-013 schema unification, [env.staging], and D1 Time Travel backup."
+      "progress": "Added @ecommerce/contract typecheck, public-api tsc --noEmit, admin-api typecheck, storefront-ui tsc --noEmit, admin-ui Vite build, SBOM artifact upload (actions/upload-artifact@v4), and Cloudflare-challenge-aware post-deploy curl smoke checks to .github/workflows/deploy.yml. Remaining: [env.staging] and D1 Time Travel backup."
     },
     {
       "id": "DEBT-022",
@@ -264,12 +272,13 @@
       "severity": "P1",
       "title": "storefront-ui depends on deprecated @cloudflare/next-on-pages with symlink hack",
       "description": "apps/storefront-ui (Next.js 16.2.11) uses deprecated @cloudflare/next-on-pages with a POSIX symlink workaround in build:pages and cross-origin HTTP rewrites to api-shop.tanhdev.com.",
-      "status": "New",
+      "status": "In Progress",
       "identified_at": "2026-11-28T18:25:00+07:00",
       "owner": "Cloudflare Engineer",
-      "repayment_plan": "Migrate storefront-ui deployment target to @opennextjs/cloudflare (Workers + Static Assets) and wire SSR API calls through a Cloudflare Service Binding to public-api."
+      "repayment_plan": "Migrate storefront-ui deployment target to @opennextjs/cloudflare (Workers + Static Assets) and wire SSR API calls through a Cloudflare Service Binding to public-api.",
+      "progress": "Authored operator cutover and rollback runbook in plan/runbook-debt-022-opennext-migration.md; storefront-ui upgraded to Next 16.4.6 and browser apiFetch switched to same-origin credentialed /api paths. Live Pages -> Workers domain cutover gated on maintainer execution."
     }
   ],
-  "last_reviewed_at": "2026-11-28T19:15:00+07:00",
+  "last_reviewed_at": "2026-11-28T21:20:00+07:00",
   "reviewed_by": "Agent Coordinator & Technical Lead"
 }

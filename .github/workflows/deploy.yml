@@ -45,6 +45,7 @@ jobs:
           pnpm --filter @ecommerce/contract typecheck
           pnpm --filter @ecommerce/core-services typecheck
           pnpm --filter public-api exec tsc --noEmit
+          pnpm --filter admin-api typecheck
           pnpm --filter storefront-ui exec tsc --noEmit
 
       - name: 🏗️ Build Admin UI (Vite)

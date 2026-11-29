@@ -1,15 +1,14 @@
-import { and, eq, sql } from 'drizzle-orm';
-import { schema } from '@ecommerce/database';
-import { D1Database } from '@cloudflare/workers-types';
+import { eq, sql } from 'drizzle-orm';
+import { schema, type AppDb } from '@ecommerce/database';
 
 export class CartService {
   /**
    * Syncs the cart from the client to the database.
    */
   static async syncCart(
-    drizzleDb: any, 
-    items: Array<{ productId: string, quantity: number }>, 
-    customerId?: string, 
+    drizzleDb: AppDb | any,
+    items: Array<{ productId: string, quantity: number }>,
+    customerId?: string,
     guestSessionId?: string
   ) {
     if (!customerId && !guestSessionId) {
@@ -46,8 +45,7 @@ export class CartService {
         .where(eq(schema.carts.id, cart.id)).run();
     }
 
-    // Replace items
-    await drizzleDb.delete(schema.cartItems).where(eq(schema.cartItems.cart_id, cart.id)).run();
+    const deleteQuery = drizzleDb.delete(schema.cartItems).where(eq(schema.cartItems.cart_id, cart.id));
 
     if (items.length > 0) {
       const newItems = items.map(item => ({
@@ -56,7 +54,15 @@ export class CartService {
         product_id: item.productId,
         quantity: item.quantity,
       }));
-      await drizzleDb.insert(schema.cartItems).values(newItems).run();
+      const insertQuery = drizzleDb.insert(schema.cartItems).values(newItems);
+      if (typeof drizzleDb.batch === 'function') {
+        await drizzleDb.batch([deleteQuery, insertQuery] as any);
+      } else {
+        await deleteQuery.run();
+        await insertQuery.run();
+      }
+    } else {
+      await deleteQuery.run();
     }
 
     return { success: true, cartId: cart.id };

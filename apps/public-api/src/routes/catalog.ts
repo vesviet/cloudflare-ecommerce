@@ -7,11 +7,13 @@ const catalog = new Hono<{ Bindings: { DB: D1Database; CACHE_KV: KVNamespace } }
 catalog.get('/', async (c) => {
   try {
     const categorySlug = c.req.query('category') || '';
+    const limit = Math.min(100, Math.max(1, parseInt(c.req.query('limit') || '20', 10) || 20));
+    const offset = Math.max(0, parseInt(c.req.query('offset') || '0', 10) || 0);
     const ua = c.req.header('user-agent') || '';
     console.log(`[Catalog GET] Request User-Agent: "${ua}"`);
     // 1. Get current cache generation
     const generation = await CacheService.getGeneration(c.env);
-    const queryParams = { category: categorySlug };
+    const queryParams = { category: categorySlug, limit: String(limit), offset: String(offset) };
 
     // 2. Try Cache
     const cached = await CacheService.getCachedList(c.env, generation, queryParams);
@@ -22,7 +24,7 @@ catalog.get('/', async (c) => {
 
     // 3. Cache Miss - Fetch from D1
     const db = createDb(c.env.DB);
-    const data = await CatalogService.getCatalogList(db, categorySlug);
+    const data = await CatalogService.getCatalogList(db, categorySlug, { limit, offset });
 
     // 4. Update Cache Async
     c.executionCtx.waitUntil(

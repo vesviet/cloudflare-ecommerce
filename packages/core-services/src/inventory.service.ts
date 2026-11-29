@@ -66,24 +66,42 @@ export class InventoryService {
       inventoryMap.set(inv.product_id, (inventoryMap.get(inv.product_id) || 0) + inv.stock_quantity);
     }
 
-    // 3. Fetch prices from price_list_items (base price list 'pl_base')
+    // 3. Fetch prices from price_list_items ('pl_base' and 'pl_sale')
     const priceRows = await db
       .select({
         product_id: schema.priceListItems.product_id,
         price: schema.priceListItems.price,
+        price_list_id: schema.priceListItems.price_list_id,
       })
       .from(schema.priceListItems)
       .where(
         and(
-          eq(schema.priceListItems.price_list_id, 'pl_base'),
+          inArray(schema.priceListItems.price_list_id, ['pl_base', 'pl_sale']),
           inArray(schema.priceListItems.product_id, variationIds)
         )
       )
       .all();
 
-    const priceMap = new Map<string, number>();
+    const priceBuckets = new Map<string, { base?: number; sale?: number }>();
     for (const p of priceRows) {
-      priceMap.set(p.product_id, p.price);
+      const bucket = priceBuckets.get(p.product_id) ?? {};
+      if (p.price_list_id === 'pl_sale') {
+        bucket.sale = bucket.sale !== undefined ? Math.min(bucket.sale, p.price) : p.price;
+      } else {
+        bucket.base = bucket.base !== undefined ? bucket.base : p.price;
+      }
+      priceBuckets.set(p.product_id, bucket);
+    }
+
+    const priceMap = new Map<string, number>();
+    for (const [pid, bucket] of priceBuckets.entries()) {
+      const effective =
+        bucket.sale !== undefined && (bucket.base === undefined || bucket.sale < bucket.base)
+          ? bucket.sale
+          : bucket.base;
+      if (effective !== undefined) {
+        priceMap.set(pid, effective);
+      }
     }
 
     // 4. Fetch active soft-locks (reservations) to compute real available stock

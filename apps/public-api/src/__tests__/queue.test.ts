@@ -21,11 +21,14 @@ const mockDbChain: any = {
   run: mockDbRun,
 };
 
-vi.mock('@ecommerce/database', () => ({
-  signJWT: vi.fn().mockResolvedValue('signed-recovery-jwt'),
-  createDb: vi.fn(() => mockDbChain),
-  schema: {},
-}));
+vi.mock('@ecommerce/database', async (importOriginal) => {
+  const actual = await importOriginal<any>();
+  return {
+    ...actual,
+    signJWT: vi.fn().mockResolvedValue('signed-recovery-jwt'),
+    createDb: vi.fn(() => mockDbChain),
+  };
+});
 
 import worker from '../index';
 

@@ -4,7 +4,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { eq, and, sql, inArray } from 'drizzle-orm';
 import { createDb } from '@ecommerce/database';
 import { localSchema as schema } from '@ecommerce/core-services';
-import { hashPassword, verifyPassword, signJWT, verifyJWT, generateBase32Secret, buildOtpAuthUri, verifyTotp } from '@ecommerce/database';
+import { hashPassword, verifyPassword, needsPasswordRehash, signJWT, verifyJWT, generateBase32Secret, buildOtpAuthUri, verifyTotp } from '@ecommerce/database';
 import { WishlistService, OrderService, resolveCustomerTier } from '@ecommerce/core-services';
 import { rateLimit, clientIp, type RateLimiter } from './rate-limit';
 import { zValidator } from '@hono/zod-validator';
@@ -201,6 +201,16 @@ customerApp.post('/auth/login', limitByEmail('auth-login-email'), limitByIp('aut
         .set({ failed_login_attempts: 0, locked_until: null })
         .where(eq(schema.customers.id, customer.id))
         .run();
+    }
+
+    if (needsPasswordRehash(customer.password_hash)) {
+      try {
+        const upgradedHash = await hashPassword(password);
+        await db.update(schema.customers)
+          .set({ password_hash: upgradedHash })
+          .where(eq(schema.customers.id, customer.id))
+          .run();
+      } catch { /* best-effort lazy PBKDF2 format upgrade */ }
     }
 
     // T3.5: with 2FA active, no session is issued here — hand back a

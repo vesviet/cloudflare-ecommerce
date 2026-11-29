@@ -37,6 +37,10 @@ export const customers = sqliteTable('customers', {
   metafields_json: text('metafields_json').default('{}'),
   token_version: integer('token_version').notNull().default(0),
 
+  failed_login_attempts: integer('failed_login_attempts').notNull().default(0),
+  locked_until: integer('locked_until'),
+  loyalty_points_balance: integer('loyalty_points_balance').default(0),
+
   // Phase 3.1 — referral attribution (LO-04)
   referral_code: text('referral_code'),
   referred_by: text('referred_by'),
@@ -208,6 +212,10 @@ export const carts = sqliteTable('carts', {
   customer_id: text('customer_id').references(() => customers.id, { onDelete: 'cascade' }),
   guest_session_id: text('guest_session_id'),
   status: text('status').default('active'), // active, converted, abandoned
+  discount_amount: integer('discount_amount').default(0),
+  applied_promotions_json: text('applied_promotions_json').default('[]'),
+  last_active_at: integer('last_active_at'),
+  abandoned_email_sent_at: integer('abandoned_email_sent_at'),
   created_at: text('created_at').default(sql`CURRENT_TIMESTAMP`),
   updated_at: text('updated_at').default(sql`CURRENT_TIMESTAMP`),
 }, (table) => {
@@ -257,6 +265,11 @@ export const orders = sqliteTable('orders', {
   carrier_name: text('carrier_name'),
   source: text('source').default('storefront'),
   landing_page_id: text('landing_page_id'),
+  discount_amount: integer('discount_amount').default(0),
+  tax_amount: integer('tax_amount').default(0),
+  applied_promotions_json: text('applied_promotions_json').default('[]'),
+  shipping_lines_json: text('shipping_lines_json'),
+  tax_lines_json: text('tax_lines_json'),
   created_at: text('created_at').default(sql`CURRENT_TIMESTAMP`),
   updated_at: text('updated_at').default(sql`CURRENT_TIMESTAMP`),
 }, (table) => {
@@ -274,6 +287,8 @@ export const orderItems = sqliteTable('order_items', {
   product_id: text('product_id').notNull().references(() => products.id),
   quantity: integer('quantity').notNull(),
   price_at_purchase: integer('price_at_purchase').notNull(),
+  is_flash_sale: integer('is_flash_sale').notNull().default(0),
+  flash_sale_item_id: text('flash_sale_item_id'),
   created_at: text('created_at').default(sql`CURRENT_TIMESTAMP`),
 }, (table) => {
   return {
@@ -619,5 +634,115 @@ export const landingPageLeads = sqliteTable('landing_page_leads', {
   // Webhook Sync
   sync_status: text('sync_status').default('pending'), // pending, synced, failed
   
+  created_at: text('created_at').default(sql`CURRENT_TIMESTAMP`),
+});
+
+export const promotions = sqliteTable('promotions', {
+  id: text('id').primaryKey(),
+  code: text('code').unique(),
+  type: text('type').notNull(),
+  value: real('value').notNull(),
+  min_order_amount: integer('min_order_amount').default(0),
+  starts_at: integer('starts_at'),
+  ends_at: integer('ends_at'),
+  usage_limit: integer('usage_limit'),
+  times_used: integer('times_used').default(0),
+  status: text('status').default('active'),
+  created_at: text('created_at').default(sql`CURRENT_TIMESTAMP`),
+  updated_at: text('updated_at').default(sql`CURRENT_TIMESTAMP`),
+});
+
+export const promotionRules = sqliteTable('promotion_rules', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  rule_type: text('rule_type').notNull().default('cart_rule'),
+  action_type: text('action_type').notNull(),
+  action_value: real('action_value').notNull().default(0),
+  max_discount_amount: integer('max_discount_amount'),
+  conditions_json: text('conditions_json').default('{}'),
+  target_customer_tier: text('target_customer_tier').default('all'),
+  usage_limit: integer('usage_limit'),
+  usage_limit_per_user: integer('usage_limit_per_user').default(1),
+  times_used: integer('times_used').notNull().default(0),
+  priority: integer('priority').notNull().default(0),
+  stop_further_rules: integer('stop_further_rules').notNull().default(0),
+  starts_at: integer('starts_at'),
+  ends_at: integer('ends_at'),
+  status: text('status').default('active'),
+  created_at: text('created_at').default(sql`CURRENT_TIMESTAMP`),
+  updated_at: text('updated_at').default(sql`CURRENT_TIMESTAMP`),
+});
+
+export const promotionUsages = sqliteTable('promotion_usages', {
+  id: text('id').primaryKey(),
+  promotion_id: text('promotion_id').notNull(),
+  kind: text('kind').notNull().default('rule'),
+  customer_id: text('customer_id'),
+  email: text('email'),
+  order_id: text('order_id').notNull(),
+  discount_amount: integer('discount_amount').notNull().default(0),
+  created_at: text('created_at').default(sql`CURRENT_TIMESTAMP`),
+});
+
+export const flashSales = sqliteTable('flash_sales', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  starts_at: integer('starts_at'),
+  ends_at: integer('ends_at'),
+  status: text('status').default('active'),
+  created_at: text('created_at').default(sql`CURRENT_TIMESTAMP`),
+  updated_at: text('updated_at').default(sql`CURRENT_TIMESTAMP`),
+});
+
+export const flashSaleItems = sqliteTable('flash_sale_items', {
+  id: text('id').primaryKey(),
+  flash_sale_id: text('flash_sale_id').notNull().references(() => flashSales.id, { onDelete: 'cascade' }),
+  product_id: text('product_id').notNull(),
+  price: integer('price').notNull(),
+  quota: integer('quota').notNull().default(0),
+  sold_quantity: integer('sold_quantity').notNull().default(0),
+  created_at: text('created_at').default(sql`CURRENT_TIMESTAMP`),
+});
+
+export const returns = sqliteTable('returns', {
+  id: text('id').primaryKey(),
+  order_id: text('order_id').notNull().references(() => orders.id, { onDelete: 'cascade' }),
+  customer_id: text('customer_id').notNull().references(() => customers.id, { onDelete: 'cascade' }),
+  status: text('status').default('pending'),
+  reason: text('reason').notNull(),
+  refund_amount: integer('refund_amount'),
+  tracking_number: text('tracking_number'),
+  created_at: text('created_at').default(sql`CURRENT_TIMESTAMP`),
+  updated_at: text('updated_at').default(sql`CURRENT_TIMESTAMP`),
+});
+
+export const returnItems = sqliteTable('return_items', {
+  id: text('id').primaryKey(),
+  return_id: text('return_id').notNull().references(() => returns.id, { onDelete: 'cascade' }),
+  order_item_id: text('order_item_id').notNull().references(() => orderItems.id, { onDelete: 'cascade' }),
+  quantity: integer('quantity').notNull(),
+  restock_condition: text('restock_condition').default('sellable'),
+  created_at: text('created_at').default(sql`CURRENT_TIMESTAMP`),
+});
+
+export const refunds = sqliteTable('refunds', {
+  id: text('id').primaryKey(),
+  order_id: text('order_id').notNull().references(() => orders.id, { onDelete: 'cascade' }),
+  return_id: text('return_id').references(() => returns.id, { onDelete: 'set null' }),
+  transaction_id: text('transaction_id').references(() => transactions.id),
+  amount: integer('amount').notNull(),
+  status: text('status').default('pending'),
+  gateway_refund_id: text('gateway_refund_id'),
+  created_at: text('created_at').default(sql`CURRENT_TIMESTAMP`),
+  updated_at: text('updated_at').default(sql`CURRENT_TIMESTAMP`),
+});
+
+export const loyaltyLedgers = sqliteTable('loyalty_ledgers', {
+  id: text('id').primaryKey(),
+  customer_id: text('customer_id').notNull().references(() => customers.id, { onDelete: 'cascade' }),
+  transaction_type: text('transaction_type').notNull(),
+  points: integer('points').notNull(),
+  order_id: text('order_id').references(() => orders.id, { onDelete: 'set null' }),
+  description: text('description'),
   created_at: text('created_at').default(sql`CURRENT_TIMESTAMP`),
 });

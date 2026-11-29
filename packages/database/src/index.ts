@@ -9,6 +9,8 @@ export const createDb = (d1: any) => {
   return drizzle(d1, { schema });
 };
 
+export type AppDb = ReturnType<typeof createDb>;
+
 // Export auth utilities
 export * from './auth';
 export * from './totp';

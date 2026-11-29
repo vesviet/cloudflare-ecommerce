@@ -73,6 +73,16 @@ describe('CatalogService', () => {
       expect(result[1].images).toEqual([]);
       expect(result[1].variations).toHaveLength(0);
     });
+
+    it('clamps pagination limit/offset and enforces deleted_at IS NULL', async () => {
+      mockDb.all.mockResolvedValueOnce([]);
+      await CatalogService.getCatalogList(mockDb, undefined, { limit: 500, offset: 20 });
+
+      const sqlText = JSON.stringify(mockDb.all.mock.calls[0][0]);
+      expect(sqlText).toContain('deleted_at IS NULL');
+      expect(sqlText).toContain('100');
+      expect(sqlText).toContain('20');
+    });
   });
 
   describe('getCatalogItem', () => {

@@ -138,11 +138,11 @@
         "phase-6-wave1-commercial-infra"
       ],
       "gate_artifact": "adr-spec.json",
-      "status": "pending",
+      "status": "in_progress",
       "token_budget_estimated": 5000,
       "token_budget_actual": null,
-      "confidence_level": "medium",
-      "confidence_rationale": "registry_mode: single-agent; requires dual-human sign-off before D1 introspection/data migration on production."
+      "confidence_level": "high",
+      "confidence_rationale": "registry_mode: single-agent; Wave 2.1-2.4 code/doc deliverables completed and verified locally (schema singularity + AppDb/InventoryEnv + admin-api typecheck in CI, PriceResolutionService, atomic CartService batch, relational WishlistService, versioned PBKDF2 + lazy rehash, same-origin credentialed apiFetch, catalog pagination, runbook-debt-022-opennext-migration.md). Remaining prod ops (DEBT-013 D1 introspection, DEBT-014 backfill, DEBT-022 domain cutover) remain maintainer-gated."
     }
   ],
   "execution_state": {
@@ -155,8 +155,8 @@
       "phase-5-wave0-business-p0",
       "phase-6-wave1-commercial-infra"
     ],
-    "interruption_recovery_point": "phase-6-wave1-commercial-infra",
-    "last_checkpoint_at": "2026-11-28T20:44:00+07:00",
+    "interruption_recovery_point": "phase-7-wave2-schema-and-opennext",
+    "last_checkpoint_at": "2026-11-28T21:20:00+07:00",
     "circuit_breakers": [
       {
         "condition": "Any validation gate fails twice on the same step or hits an unresolvable schema/runtime blocker",

@@ -1,69 +1,93 @@
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
-import * as localSchema from './local-schema';
-import { createDb } from '@ecommerce/database';
+import { createDb, schema, type AppDb } from '@ecommerce/database';
 
 export class WishlistService {
   /**
-   * Retrieves the wishlist for a customer using batched queries, excluding soft-deleted products.
+   * Retrieves the wishlist for a customer using the relational wishlists table
+   * (with read-only fallback to legacy customers.metafields_json) and batched queries.
    */
-  static async getWishlist(dbInstance: any, customerId: string) {
-    const drizzleDb = (typeof dbInstance.select === 'function') ? dbInstance : createDb(dbInstance);
+  static async getWishlist(dbInstance: AppDb | any, customerId: string) {
+    const drizzleDb = (typeof dbInstance?.select === 'function') ? dbInstance : createDb(dbInstance);
 
-    const customer = await drizzleDb.select({
-      metafields_json: localSchema.customers.metafields_json
-    })
-      .from(localSchema.customers)
-      .where(eq(localSchema.customers.id, customerId))
-      .get();
+    const wishlistRows = await drizzleDb
+      .select({
+        id: schema.wishlists.id,
+        product_id: schema.wishlists.product_id,
+        created_at: schema.wishlists.created_at,
+      })
+      .from(schema.wishlists)
+      .where(eq(schema.wishlists.customer_id, customerId))
+      .all();
 
     let productIds: string[] = [];
-    if (customer && customer.metafields_json) {
-      try {
-        const metafields = JSON.parse(customer.metafields_json);
-        if (metafields && Array.isArray(metafields.wishlist)) {
-          productIds = metafields.wishlist;
+    const relMetaByProduct = new Map<string, { id: string; created_at?: string | null }>();
+
+    if (Array.isArray(wishlistRows) && wishlistRows.length > 0) {
+      for (const row of wishlistRows) {
+        if (row?.product_id && !relMetaByProduct.has(row.product_id)) {
+          productIds.push(row.product_id);
+          relMetaByProduct.set(row.product_id, { id: row.id, created_at: row.created_at });
         }
-      } catch { /* ignore */ }
+      }
+    } else {
+      const customer = await drizzleDb
+        .select({ metafields_json: schema.customers.metafields_json })
+        .from(schema.customers)
+        .where(eq(schema.customers.id, customerId))
+        .get();
+
+      if (customer?.metafields_json) {
+        try {
+          const metafields = JSON.parse(customer.metafields_json);
+          if (metafields && Array.isArray(metafields.wishlist)) {
+            productIds = metafields.wishlist;
+          }
+        } catch { /* ignore */ }
+      }
     }
 
     if (productIds.length === 0) return [];
 
     const [productsRows, priceRows, invRows, assetRows] = await Promise.all([
-      drizzleDb.select({
-        id: localSchema.products.id,
-        title: localSchema.products.title,
-        slug: localSchema.products.slug,
-        status: localSchema.products.status,
-      })
-        .from(localSchema.products)
+      drizzleDb
+        .select({
+          id: schema.products.id,
+          title: schema.products.title,
+          slug: schema.products.slug,
+          status: schema.products.status,
+        })
+        .from(schema.products)
         .where(and(
-          inArray(localSchema.products.id, productIds),
-          isNull(localSchema.products.deleted_at)
+          inArray(schema.products.id, productIds),
+          isNull(schema.products.deleted_at)
         ))
         .all(),
-      drizzleDb.select({
-        product_id: localSchema.priceListItems.product_id,
-        price: localSchema.priceListItems.price,
-      })
-        .from(localSchema.priceListItems)
-        .where(inArray(localSchema.priceListItems.product_id, productIds))
+      drizzleDb
+        .select({
+          product_id: schema.priceListItems.product_id,
+          price: schema.priceListItems.price,
+        })
+        .from(schema.priceListItems)
+        .where(inArray(schema.priceListItems.product_id, productIds))
         .all(),
-      drizzleDb.select({
-        product_id: localSchema.inventoryLevels.product_id,
-        stock_quantity: localSchema.inventoryLevels.stock_quantity,
-      })
-        .from(localSchema.inventoryLevels)
-        .where(inArray(localSchema.inventoryLevels.product_id, productIds))
+      drizzleDb
+        .select({
+          product_id: schema.inventoryLevels.product_id,
+          stock_quantity: schema.inventoryLevels.stock_quantity,
+        })
+        .from(schema.inventoryLevels)
+        .where(inArray(schema.inventoryLevels.product_id, productIds))
         .all(),
-      drizzleDb.select({
-        product_id: localSchema.productAssets.product_id,
-        url: localSchema.assets.url,
-        alt_text: localSchema.assets.alt_text,
-      })
-        .from(localSchema.productAssets)
-        .join(localSchema.assets, eq(localSchema.productAssets.asset_id, localSchema.assets.id))
-        .where(inArray(localSchema.productAssets.product_id, productIds))
-        .orderBy(localSchema.productAssets.position)
+      drizzleDb
+        .select({
+          product_id: schema.productAssets.product_id,
+          url: schema.assets.url,
+          alt_text: schema.assets.alt_text,
+        })
+        .from(schema.productAssets)
+        .join(schema.assets, eq(schema.productAssets.asset_id, schema.assets.id))
+        .where(inArray(schema.productAssets.product_id, productIds))
+        .orderBy(schema.productAssets.position)
         .all(),
     ]);
 
@@ -97,14 +121,15 @@ export class WishlistService {
       const product = productMap.get(productId);
       if (!product) continue;
 
+      const relMeta = relMetaByProduct.get(productId);
       const price = priceMap.get(productId) || 0;
       const totalStock = stockMap.get(productId) || 0;
       const productAssets = assetMap.get(productId) || [];
 
       items.push({
-        wishlist_id: `wlist_${productId}`,
+        wishlist_id: relMeta?.id || `wlist_${productId}`,
         product_id: productId,
-        created_at: new Date().toISOString(),
+        created_at: relMeta?.created_at || new Date().toISOString(),
         product: {
           id: product.id,
           name: product.title,
@@ -117,140 +142,110 @@ export class WishlistService {
             currency_code: 'VND',
           },
           in_stock: totalStock > 0,
-        }
+        },
       });
     }
 
     return items;
   }
 
-  /**
-   * Adds an item to the wishlist.
-   */
-  static async addItem(drizzleDb: any, customerId: string, productId: string) {
-    const customer = await drizzleDb.select()
-      .from(localSchema.customers)
-      .where(eq(localSchema.customers.id, customerId))
+  /** Adds a product to the relational wishlists table (idempotent per customer+product). */
+  static async addItem(drizzleDb: AppDb | any, customerId: string, productId: string) {
+    const customer = await drizzleDb
+      .select({ id: schema.customers.id })
+      .from(schema.customers)
+      .where(eq(schema.customers.id, customerId))
       .get();
-    
+
     if (!customer) {
       throw new Error('Customer not found');
     }
 
-    let metafields: any = {};
-    if (customer.metafields_json) {
-      try {
-        metafields = JSON.parse(customer.metafields_json) || {};
-      } catch (e) {}
-    }
-    if (!Array.isArray(metafields.wishlist)) {
-      metafields.wishlist = [];
-    }
+    const existing = await drizzleDb
+      .select({ id: schema.wishlists.id })
+      .from(schema.wishlists)
+      .where(and(eq(schema.wishlists.customer_id, customerId), eq(schema.wishlists.product_id, productId)))
+      .get();
 
-    if (metafields.wishlist.includes(productId)) {
-      return {
-        id: `wlist_${productId}`,
-        customer_id: customerId,
-        product_id: productId,
-      };
+    if (existing) {
+      return { id: existing.id, customer_id: customerId, product_id: productId };
     }
 
-    metafields.wishlist.push(productId);
-
-    await drizzleDb.update(localSchema.customers)
-      .set({
-        metafields_json: JSON.stringify(metafields),
-        updated_at: sql`CURRENT_TIMESTAMP`
-      })
-      .where(eq(localSchema.customers.id, customerId))
+    const newId = `wlist_${crypto.randomUUID()}`;
+    await drizzleDb
+      .insert(schema.wishlists)
+      .values({ id: newId, customer_id: customerId, product_id: productId })
       .run();
 
-    return {
-      id: `wlist_${productId}`,
-      customer_id: customerId,
-      product_id: productId,
-    };
+    return { id: newId, customer_id: customerId, product_id: productId };
   }
 
-  /**
-   * Removes an item from the wishlist.
-   */
-  static async removeItem(drizzleDb: any, customerId: string, productId: string) {
-    const customer = await drizzleDb.select()
-      .from(localSchema.customers)
-      .where(eq(localSchema.customers.id, customerId))
+  /** Removes a product from the relational wishlists table and strips legacy metafields entry if present. */
+  static async removeItem(drizzleDb: AppDb | any, customerId: string, productId: string) {
+    const customer = await drizzleDb
+      .select({ id: schema.customers.id, metafields_json: schema.customers.metafields_json })
+      .from(schema.customers)
+      .where(eq(schema.customers.id, customerId))
       .get();
-    
+
     if (!customer) {
       return false;
     }
 
-    let metafields: any = {};
+    await drizzleDb
+      .delete(schema.wishlists)
+      .where(and(eq(schema.wishlists.customer_id, customerId), eq(schema.wishlists.product_id, productId)))
+      .run();
+
     if (customer.metafields_json) {
       try {
-        metafields = JSON.parse(customer.metafields_json) || {};
-      } catch (e) {}
-    }
-    if (Array.isArray(metafields.wishlist)) {
-      metafields.wishlist = metafields.wishlist.filter((id: string) => id !== productId);
-      await drizzleDb.update(localSchema.customers)
-        .set({
-          metafields_json: JSON.stringify(metafields),
-          updated_at: sql`CURRENT_TIMESTAMP`
-        })
-        .where(eq(localSchema.customers.id, customerId))
-        .run();
+        const metafields = JSON.parse(customer.metafields_json) || {};
+        if (Array.isArray(metafields.wishlist) && metafields.wishlist.includes(productId)) {
+          metafields.wishlist = metafields.wishlist.filter((id: string) => id !== productId);
+          await drizzleDb
+            .update(schema.customers)
+            .set({ metafields_json: JSON.stringify(metafields), updated_at: sql`CURRENT_TIMESTAMP` })
+            .where(eq(schema.customers.id, customerId))
+            .run();
+        }
+      } catch { /* ignore */ }
     }
 
     return true;
   }
 
-  /**
-   * Merges multiple product IDs into the customer's wishlist (e.g. upon login).
-   */
-  static async mergeWishlist(drizzleDb: any, customerId: string, productIds: string[]) {
-    if (!productIds || productIds.length === 0) return [];
+  /** Merges guest wishlist product IDs into the relational wishlists table without duplicates. */
+  static async mergeWishlist(drizzleDb: AppDb | any, customerId: string, productIds: string[]) {
+    const uniqueIds = [...new Set((productIds || []).filter(Boolean))];
+    if (uniqueIds.length === 0) return [];
 
-    const customer = await drizzleDb.select()
-      .from(localSchema.customers)
-      .where(eq(localSchema.customers.id, customerId))
+    const customer = await drizzleDb
+      .select({ id: schema.customers.id })
+      .from(schema.customers)
+      .where(eq(schema.customers.id, customerId))
       .get();
-    
+
     if (!customer) {
       throw new Error('Customer not found');
     }
 
-    let metafields: any = {};
-    if (customer.metafields_json) {
-      try {
-        metafields = JSON.parse(customer.metafields_json) || {};
-      } catch (e) {}
-    }
-    if (!Array.isArray(metafields.wishlist)) {
-      metafields.wishlist = [];
-    }
+    const existingRows = await drizzleDb
+      .select({ product_id: schema.wishlists.product_id })
+      .from(schema.wishlists)
+      .where(and(eq(schema.wishlists.customer_id, customerId), inArray(schema.wishlists.product_id, uniqueIds)))
+      .all();
 
-    const current = metafields.wishlist;
-    const addedItems = [];
-    for (const pid of productIds) {
-      if (!current.includes(pid)) {
-        current.push(pid);
-        addedItems.push({
-          id: `wlist_${pid}`,
-          customer_id: customerId,
-          product_id: pid,
-        });
-      }
-    }
+    const existingSet = new Set((existingRows || []).map((r: any) => r.product_id));
+    const addedItems = uniqueIds
+      .filter((pid) => !existingSet.has(pid))
+      .map((pid) => ({
+        id: `wlist_${crypto.randomUUID()}`,
+        customer_id: customerId,
+        product_id: pid,
+      }));
 
     if (addedItems.length > 0) {
-      await drizzleDb.update(localSchema.customers)
-        .set({
-          metafields_json: JSON.stringify(metafields),
-          updated_at: sql`CURRENT_TIMESTAMP`
-        })
-        .where(eq(localSchema.customers.id, customerId))
-        .run();
+      await drizzleDb.insert(schema.wishlists).values(addedItems).run();
     }
 
     return addedItems;

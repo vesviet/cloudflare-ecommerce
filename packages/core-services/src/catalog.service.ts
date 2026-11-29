@@ -8,7 +8,16 @@ export class CatalogService {
    * Fetches the catalog list, optionally filtered by category tree.
    * Extracted from public-api/src/routes/catalog.ts
    */
-  static async getCatalogList(db: any, categorySlug?: string): Promise<any[]> {
+  static async getCatalogList(
+    db: any,
+    categorySlug?: string,
+    pagination?: { limit?: number; offset?: number }
+  ): Promise<any[]> {
+    const parsedLimit = Number(pagination?.limit);
+    const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(100, Math.floor(parsedLimit)) : 20;
+    const parsedOffset = Number(pagination?.offset);
+    const offset = Number.isFinite(parsedOffset) && parsedOffset >= 0 ? Math.floor(parsedOffset) : 0;
+
     let query: any;
     if (categorySlug) {
       query = sql`
@@ -37,7 +46,7 @@ export class CatalogService {
           cp.collection_id IN (SELECT id FROM category_tree)
         )
         ORDER BY p.created_at DESC
-        LIMIT 20
+        LIMIT ${limit} OFFSET ${offset}
       `;
     } else {
       query = sql`
@@ -56,7 +65,7 @@ export class CatalogService {
         FROM products p
         WHERE p.status = 'published' AND p.parent_id IS NULL AND p.deleted_at IS NULL
         ORDER BY p.created_at DESC
-        LIMIT 20
+        LIMIT ${limit} OFFSET ${offset}
       `;
     }
 
